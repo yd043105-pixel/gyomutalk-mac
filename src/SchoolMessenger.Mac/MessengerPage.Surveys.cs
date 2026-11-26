@@ -171,7 +171,7 @@ public sealed partial class MessengerPage
                 if(asked.Count>=20){feedback.Text="문항은 최대 20개입니다.";return;}
                 var panel=new VerticalStackLayout{Spacing=6};var card=DesktopPanel(panel,12,Subtle);
                 var header=new Grid{ColumnDefinitions={new(GridLength.Star),new(GridLength.Auto)}};header.Add(Text("문항",13,true));
-                var remove=DesktopButton("삭제");SubtleButton(remove);header.Add(remove,1);panel.Add(header);
+                var remove=DesktopButton("삭제");SubtleButton(remove);remove.TextColor=Danger;header.Add(remove,1);panel.Add(header);
                 var text=new Entry{ClassId="school-field",Placeholder="질문 내용",MaxLength=500,FontSize=15,AutomationId="mac-survey-question"};panel.Add(DesktopPanel(text,6));
                 var kind=new Picker{ClassId="school-field",ItemsSource=new[]{"객관식","주관식"},SelectedIndex=0,WidthRequest=130};
                 var required=new CheckBox{IsChecked=true,Color=Blue,VerticalOptions=LayoutOptions.Center};

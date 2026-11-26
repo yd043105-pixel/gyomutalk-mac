@@ -46,15 +46,15 @@ public sealed partial class MessengerPage
                 var row = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Auto) }, ColumnSpacing = 10 };
                 var label = Text(MacFixedLabel(time), 14); label.VerticalOptions = LayoutOptions.Center; row.Add(label);
                 var remove = DesktopButton("삭제"); remove.TextColor = Danger; remove.BorderColor = Color.FromArgb("#F1B8B2"); remove.FontSize = 13; remove.MinimumHeightRequest = 32; remove.Padding = new Thickness(12, 4);
-                remove.Clicked += async (_, _) => await Save(times.Where(t => t != time).ToArray(), MacFixedLabel(time) + "을(를) 지웠습니다. 이제 선생님들이 이 시간 수업을 바꿀 수 있습니다.");
+                remove.Clicked += async (_, _) => await Save(times.Where(t => t != time).ToArray(), MacFixedLabel(time) + SchoolMessenger.Desktop.Josa.Eul(MacFixedLabel(time)) + " 지웠습니다. 이제 선생님들이 이 시간 수업을 바꿀 수 있습니다.");
                 row.Add(remove, 1); list.Add(row);
             }
         }
         add.Clicked += async (_, _) =>
         {
             var time = new TimetableFixedTime(day.SelectedIndex + 1, period.SelectedIndex + 1, grade.SelectedIndex <= 0 ? 0 : grades[grade.SelectedIndex - 1]);
-            if (times.Contains(time)) { status.Text = MacFixedLabel(time) + "은(는) 이미 있습니다."; return; }
-            await Save([.. times, time], MacFixedLabel(time) + "을(를) 추가했습니다. 매주 이 시간 수업은 시간표 담당자만 바꿀 수 있습니다.");
+            if (times.Contains(time)) { status.Text = MacFixedLabel(time) + SchoolMessenger.Desktop.Josa.Eun(MacFixedLabel(time)) + " 이미 있습니다."; return; }
+            await Save([.. times, time], MacFixedLabel(time) + SchoolMessenger.Desktop.Josa.Eul(MacFixedLabel(time)) + " 추가했습니다. 매주 이 시간 수업은 시간표 담당자만 바꿀 수 있습니다.");
         };
         times = (await source.Get("api/timetable/fixed-times")).Deserialize(MobileJson.Default.TimetableFixedTimeArray)!;
         Draw();

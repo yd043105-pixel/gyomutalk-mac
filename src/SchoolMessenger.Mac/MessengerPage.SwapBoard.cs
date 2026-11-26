@@ -106,7 +106,7 @@ public sealed partial class MessengerPage
         void Repaint(Label cell)
         {
             var (kind, bundle) = state.Paint[cell];
-            cell.BackgroundColor = kind switch { "option" => SwapOption, "overlapOption" => SwapTangle, "pick" => SwapPick, "overlap" => SwapOverlap, "changed" => ChangeTint, "blocked" => Subtle, "fixed" => Line, _ => bundle ?? (kind == "mine" ? Pale : Surface) };
+            cell.BackgroundColor = kind switch { "option" => SwapOption, "overlapOption" => SwapTangle, "pick" => SwapPick, "overlap" => SwapOverlap, "changed" => ChangeTint, "blocked" => Subtle, "fixed" => FixedTint, _ => bundle ?? (kind == "mine" ? Pale : Surface) };
         }
         void ClearPick() { state.Pick = null; state.Options = []; foreach (var cell in state.Paint.Keys) Repaint(cell); }
         async Task PickLesson(TimetablePlanSlot slot)
@@ -237,7 +237,7 @@ public sealed partial class MessengerPage
                     var found = (await source.Send("api/timetable/swap-suggestions", new TimetableSuggestionRequest(dates, [], null, vacate))).Deserialize(MobileJson.Default.TimetableSuggestionArray)!;
                     var plan = (await source.Send("api/timetable/swap-plan", new TimetableSwapPlanRequest(dates, [], null))).Deserialize(MobileJson.Default.TimetableSwapPlan)!;
                     var lessons = plan.Slots.ToDictionary(s => s.Position, s => s.Lesson);
-                    if (found.Length == 0) { note.Text = what + "을(를) 비울 교체안이 교체할 수 있는 범위 안에 없습니다. 교시를 줄이거나, 표에서 직접 옮기거나, 관련 선생님과 상의해 보세요."; return; }
+                    if (found.Length == 0) { note.Text = what + SchoolMessenger.Desktop.Josa.Eul(what) + " 비울 교체안이 교체할 수 있는 범위 안에 없습니다. 교시를 줄이거나, 표에서 직접 옮기거나, 관련 선생님과 상의해 보세요."; return; }
                     // Ideas may reach into the weeks lessons trade across; their lessons are read a week at a time.
                     foreach (var week in found.SelectMany(f => f.Exchanges).SelectMany(e => new[] { e.First.Date, e.Second.Date }).Where(d => !dates.Contains(d))
                         .Select(d => { var t = DateTime.ParseExact(d, "yyyy-MM-dd", CultureInfo.InvariantCulture); return t.AddDays(-(((int)t.DayOfWeek + 6) % 7)); }).Distinct())
@@ -300,7 +300,7 @@ public sealed partial class MessengerPage
                             catch (Exception error) when (error is InvalidOperationException or HttpRequestException or TaskCanceledException or JsonException) { note.Text = error.Message; }
                         };
                     }
-                    if (note.Text.Length == 0) note.Text = $"{what}을(를) 비우는 교체안 {found.Length}개를 찾았습니다." + (said is { Length: > 0 } ? " AI가 요청에 맞게 순서를 정했습니다." : " 같은 날 교체를 먼저 보여 줍니다.");
+                    if (note.Text.Length == 0) note.Text = $"{what}{SchoolMessenger.Desktop.Josa.Eul(what)} 비우는 교체안 {found.Length}개를 찾았습니다." + (said is { Length: > 0 } ? " AI가 요청에 맞게 순서를 정했습니다." : " 같은 날 교체를 먼저 보여 줍니다.");
                 }
                 finally { find.IsEnabled = true; find.Text = "교체안 찾기"; }
             }
@@ -372,7 +372,7 @@ public sealed partial class MessengerPage
             Key("내 수업", Pale); Key("바꿀 수 있는 수업", SwapOption); Key("이번 신청으로 바뀐 칸", ChangeTint);
             // Shown only while the request has one, so the key still fits a small window.
             if (plan.Overlaps is { Length: > 0 }) { Key("겹친 수업", SwapOverlap); Key("바꾸면 겹침", SwapTangle); }
-            if (plan.Slots.Any(s => s.Fixed)) Key("교체하지 않는 시간", Line);
+            if (plan.Slots.Any(s => s.Fixed)) Key("교체하지 않는 시간", FixedTint);
             var bundleKey = Text("◆ 묶음수업 · 같은 색은 같은 묶음", 12); bundleKey.TextColor = Muted; legend.Add(bundleKey);
             if (plan.Unavailable is { Length: > 0 }) { var markKey = Text("   ⊘·불가 수업 불가 표시", 12); markKey.TextColor = Muted; legend.Add(markKey); }
             under.Add(legend, 1);

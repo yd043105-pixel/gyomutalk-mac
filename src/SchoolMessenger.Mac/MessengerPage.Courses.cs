@@ -174,9 +174,9 @@ public sealed partial class MessengerPage
                     var number=Text(count+"명",13,true);number.HorizontalTextAlignment=TextAlignment.End;number.VerticalOptions=LayoutOptions.Center;line.Add(number,2);
                     var toggle=Act(closed?"폐강 취소":"폐강",async()=>
                     {
-                        if(!closed&&!await DisplayAlertAsync("폐강",$"‘{name}’을(를) 폐강할까요?\n\n이 과목을 고른 학생 {count}명은 자기 링크를 다시 열면 이 선택군을 다시 골라야 합니다. 학생 화면에 바로 반영됩니다.","폐강","취소"))return;
+                        if(!closed&&!await DisplayAlertAsync("폐강",$"‘{name}’{SchoolMessenger.Desktop.Josa.Eul(name)} 폐강할까요?\n\n이 과목을 고른 학생 {count}명은 자기 링크를 다시 열면 이 선택군을 다시 골라야 합니다. 학생 화면에 바로 반영됩니다.","폐강","취소"))return;
                         await MacSend(source,$"api/courses/rounds/{roundId}/closed",new JsonObject{["group"]=groupIndex,["course"]=name,["closed"]=!closed});
-                        await ShowRound(roundId,false);Say(closed?$"‘{name}’ 폐강을 취소했습니다. 학생 화면에 다시 나옵니다.":$"‘{name}’을(를) 폐강했습니다. ‘폐강 재선택’에서 다시 골라야 하는 학생을 볼 수 있습니다.",false);
+                        await ShowRound(roundId,false);Say(closed?$"‘{name}’ 폐강을 취소했습니다. 학생 화면에 다시 나옵니다.":$"‘{name}’{SchoolMessenger.Desktop.Josa.Eul(name)} 폐강했습니다. ‘폐강 재선택’에서 다시 골라야 하는 학생을 볼 수 있습니다.",false);
                     },false,"학생 화면에 반영하는 중…");
                     SubtleButton(toggle);if(!closed)toggle.TextColor=Muted;line.Add(toggle,3);stack.Add(line);
                 }
