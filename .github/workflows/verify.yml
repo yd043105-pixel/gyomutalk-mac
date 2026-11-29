@@ -28,7 +28,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: yd043105-pixel/gyomutalk-server
-          ref: ba6a610d5434936e1d1c8ad507a93cf5b5f4d972
+          ref: 1abbc6c124cfbcde42aa084e988c6ee32d86d6f8
           path: .test-services
           persist-credentials: false
       - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68

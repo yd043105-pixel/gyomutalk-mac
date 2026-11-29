@@ -24,13 +24,12 @@ public sealed partial class MessengerPage
     async Task ActivateStaff()
     {
         var source=api!;Header("개인 계정의 첫 설정","교직원 계정 첫 설정");tabs.IsVisible=false;
-        body.Add(Text("처음 로그인하셨습니다. 앞으로 쓸 개인 비밀번호를 정하고 안내를 확인하세요. 마치기 전에는 업무 자료를 열 수 없습니다.",14));
+        body.Add(Text("처음 로그인하셨습니다. 앞으로 쓸 개인 비밀번호를 정하세요. 마치기 전에는 업무 자료를 열 수 없습니다.",14));
         var password=Input("새 개인 비밀번호 · 8~128자",true);var confirm=Input("새 비밀번호 확인",true);
-        var policy=await source.Get("api/registration/policy");var agreement=AddPolicies(body,policy);
         Action("첫 설정 마치기",async()=>
         {
             if(password.Text!=confirm.Text)throw new InvalidOperationException("비밀번호 확인이 일치하지 않습니다.");
-            try{await source.Send("api/activate",new StaffActivation(password.Text??"",agreement()));}
+            try{await source.Send("api/activate",new StaffActivation(password.Text??""));}
             finally{password.Text=confirm.Text="";}
             source.Remember=false;await source.Refresh();source.Dispose();api=null;Login();feedback.Text="설정을 마쳤습니다. 방금 정한 비밀번호로 로그인하세요.";
         },true);
