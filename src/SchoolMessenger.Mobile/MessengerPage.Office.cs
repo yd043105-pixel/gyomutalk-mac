@@ -66,11 +66,29 @@ public sealed partial class MessengerPage
         var rooms=setup.GetProperty("rooms").EnumerateArray().Where(r=>r.GetProperty("active").GetBoolean()).ToArray();
         var room=new Picker{ClassId="school-field",Title="특별실",ItemsSource=new[]{"모든 특별실"}.Concat(rooms.Select(r=>r.GetProperty("name").GetString()!)).ToArray(),SelectedIndex=0};if(reservations)filter.Add(room);
         var list=new VerticalStackLayout{Spacing=12};var error=Text("",13);error.TextColor=Color.FromArgb("#A53A38");stack.Add(error);bool loading=false;
+        var month=new Grid{ColumnSpacing=4,RowSpacing=4};if(reservations)stack.Add(Card(month,8));DateTime? shownMonth=null;
+        async Task Month()
+        {
+            var selected=date.Date??DateTime.UtcNow.AddHours(9).Date;var first=new DateTime(selected.Year,selected.Month,1);
+            var rows=await source.Get("api/office/bookings?from="+first.ToString("yyyy-MM-dd")+"&to="+first.AddMonths(1).ToString("yyyy-MM-dd"));if(!Current(source,version))return;
+            var counts=rows.EnumerateArray().GroupBy(r=>DateTimeOffset.FromUnixTimeMilliseconds(r.GetProperty("start").GetInt64()).ToOffset(SchoolDay.KoreaOffset).Date).ToDictionary(g=>g.Key,g=>g.Count());
+            month.Children.Clear();month.RowDefinitions.Clear();month.ColumnDefinitions.Clear();for(var d=0;d<7;d++)month.ColumnDefinitions.Add(new(GridLength.Star));
+            var start=first.AddDays(-(int)first.DayOfWeek);var weeks=(int)Math.Ceiling((first.AddMonths(1)-start).TotalDays/7);
+            month.RowDefinitions.Add(new(GridLength.Auto));string[] names=["일","월","화","수","목","금","토"];for(var d=0;d<7;d++){var head=Text(names[d],11,true);head.HorizontalTextAlignment=TextAlignment.Center;month.Add(head,d,0);}
+            for(var w=0;w<weeks;w++){month.RowDefinitions.Add(new(GridLength.Auto));for(var d=0;d<7;d++)
+            {
+                var day=start.AddDays(w*7+d);if(day.Month!=first.Month)continue;var n=counts.GetValueOrDefault(day);
+                var cell=new Button{Text=day.Day+(n>0?"\n예약 "+n:""),FontSize=12,Padding=new Thickness(2,6),CornerRadius=10,BackgroundColor=day==selected.Date?Blue:n>0?Color.FromArgb("#E8F0FE"):Colors.Transparent,TextColor=day==selected.Date?Colors.White:Navy};
+                cell.Clicked+=async(_,_)=>{date.Date=day;await Load();};month.Add(cell,d,w+1);
+            }}
+            shownMonth=first;
+        }
         async Task Load()
         {
             if(loading||!Current(source,version))return;loading=true;error.Text="";list.Clear();
             try
             {
+                if(reservations)await Month();
                 var selected=date.Date??DateTime.UtcNow.AddHours(9).Date;var from=reservations?selected.Date:new DateTime(selected.Year,selected.Month,1);var to=reservations?from.AddDays(1):from.AddMonths(1);
                 var path="api/office/"+(reservations?"bookings":"events")+"?from="+from.ToString("yyyy-MM-dd")+"&to="+to.ToString("yyyy-MM-dd");if(reservations&&room.SelectedIndex>0)path+="&roomId="+rooms[room.SelectedIndex-1].GetProperty("id").GetString();
                 var rows=await source.Get(path);if(!Current(source,version))return;

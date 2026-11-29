@@ -97,7 +97,7 @@ public sealed partial class MessengerPage
     static async Task DisposeDesktopHub(HubConnection hub){try{await hub.DisposeAsync();}catch(Exception error)when(error is HttpRequestException or OperationCanceledException or InvalidOperationException){}}
     static async Task<JsonElement> MacSend(MessengerApi source,string path,JsonObject payload,HttpMethod? method=null)
     {using var content=new StringContent(payload.ToJsonString(),Encoding.UTF8,"application/json");return await source.Send(path,content:content,method:method);}
-    // 조직도 작게 보기, as in the Windows "화면 · 조직도 보기" menu: one short line per person.
+    // 조직도 작게 보기, as in the Windows "화면 설정" menu: one short line per person.
     static bool MacCompactRoster{get=>Preferences.Default.Get("mac-compact-roster",false);set=>Preferences.Default.Set("mac-compact-roster",value);}
     // Favourites stay on this Mac for this account, as they stay on the Windows PC.
     HashSet<string> MacFavorites()=>MacList("mac-favorites-"+MacUserKey);
@@ -226,17 +226,18 @@ public sealed partial class MessengerPage
                     };
                     line.Add(AvatarWithPresence(row.Name,compact?24:40,row.Id,online,away,phone,row.Name+" · "+status),1);
                     var position=person.TryGetProperty("position",out var role)?role.GetString():null;var star=favorites.Contains(row.Id)?" ★":"";
+                    var homeroom=person.TryGetProperty("homeroom",out var hr)&&hr.ValueKind==JsonValueKind.String?hr.GetString():null;
                     var button=DesktopButton(row.Name+star+(string.IsNullOrWhiteSpace(position)?"":" · "+position),()=>MacCompose(row.Id));button.ClassId="school-story";button.BorderWidth=0;button.BackgroundColor=Colors.Transparent;button.Padding=0;button.MinimumHeightRequest=compact?20:24;button.FontSize=compact?14:16;button.FontAttributes=FontAttributes.Bold;button.HorizontalOptions=LayoutOptions.Fill;
                     if(compact)
                     {
                         // One line: name and position, then the department in the muted colour.
-                        var names=new HorizontalStackLayout{Spacing=8,VerticalOptions=LayoutOptions.Center};names.Add(button);
+                        var names=new HorizontalStackLayout{Spacing=8,VerticalOptions=LayoutOptions.Center};names.Add(WithClass(button,homeroom));
                         var department=Text(row.Department,11);department.TextColor=Muted;department.MaxLines=1;department.LineBreakMode=LineBreakMode.TailTruncation;department.VerticalOptions=LayoutOptions.Center;names.Add(department);
                         button.HorizontalOptions=LayoutOptions.Start;line.Add(names,2);
                     }
                     else
                     {
-                        var names=new VerticalStackLayout{Spacing=1,VerticalOptions=LayoutOptions.Center};names.Add(button);
+                        var names=new VerticalStackLayout{Spacing=1,VerticalOptions=LayoutOptions.Center};names.Add(WithClass(button,homeroom));
                         var department=Text(row.Department,11);department.TextColor=Muted;department.MaxLines=1;department.LineBreakMode=LineBreakMode.TailTruncation;names.Add(department);line.Add(names,2);
                     }
                     var state=Text(status,11);state.TextColor=color;state.VerticalOptions=LayoutOptions.Center;line.Add(state,3);
@@ -606,5 +607,12 @@ public sealed partial class MessengerPage
         grid.Add(reply,0,1);grid.Add(Rule(),0,1);
         if(Field(value,"submissionRequestId") is{} requestId){var collect=DesktopButton("파일 제출 현황",()=>MacWork("submission-requests",requestId));collect.AutomationId="mac-open-submission";collect.Margin=new Thickness(24,12);collect.HorizontalOptions=LayoutOptions.Start;grid.Add(collect,0,1);}
         page.Content=grid;page.AutomationId="mac-message-reader";
+    }
+    // A homeroom teacher's class after the name, small and grey: 김교사 (3-1).
+    View WithClass(Button name,string? homeroom)
+    {
+        if(string.IsNullOrWhiteSpace(homeroom))return name;
+        var label=Text("("+homeroom+")",11);label.TextColor=Muted;label.VerticalOptions=LayoutOptions.Center;
+        return new HorizontalStackLayout{Spacing=4,VerticalOptions=LayoutOptions.Center,Children={name,label}};
     }
 }

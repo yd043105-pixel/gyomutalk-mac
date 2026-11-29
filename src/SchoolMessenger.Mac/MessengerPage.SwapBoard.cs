@@ -61,6 +61,12 @@ public sealed partial class MessengerPage
         public readonly Dictionary<TimetablePosition, Label> Cells = [];
         public readonly Dictionary<Label, (string Kind, Color? Bundle)> Paint = [];
         public Dictionary<string, Color> Bundles = [];
+        // Every lesson the board or the picker has shown for the request as it stands, to name the trades in the record.
+        public readonly Dictionary<TimetablePosition, TimetableSlot> Known = [];
+        // The lessons and rules of this week to two weeks after it, sent once by the server, per set of waiting requests
+        // counted as approved; the search for trades runs on this Mac (SwapEngine, as on Windows).
+        public readonly Dictionary<string, TimetableSwapData> Data = [];
+        public bool DataMissing;
         public bool Manager;
         public string[] Dates => Enumerable.Range(0, 5).Select(i => Week.AddDays(i).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)).ToArray();
         public TimetableExchange[]? Exchanges => Moves.Count == 0 ? null : Moves.SelectMany(m => m.Option.Exchanges).ToArray();
@@ -91,7 +97,11 @@ public sealed partial class MessengerPage
                 .Deserialize(MobileJson.Default.TimetableSwapPlan)!;
             if (!MacScheduleActive(source)) return;
             state.Pick = null; state.Options = []; state.Cells.Clear(); state.Paint.Clear();
-            host.Content = Arrange(pending);
+            // A new request starts from the timetable as it is now.
+            if (state.Moves.Count == 0) state.Data.Clear();
+            state.Known.Clear(); foreach (var slot in state.Plan.Slots) state.Known[slot.Position] = slot.Lesson;
+            var unplaced = await Unplaced();
+            host.Content = Arrange(pending, unplaced);
             // Coming back to the week of the carried lesson picks it there as usual; in another week it offers that week's lessons.
             if (state.Carry is { } carry)
             {
@@ -112,16 +122,15 @@ public sealed partial class MessengerPage
         async Task PickLesson(TimetablePlanSlot slot)
         {
             ClearPick();
-            if (!slot.Mine && !state.Manager && slot.BundleName is null) { status.Text = "내 수업만 옮길 수 있습니다. 내 수업은 파란색으로 표시됩니다."; return; }
             var what = $"{slot.Lesson.ClassName} {BoardDay(slot.Position.Date)} {slot.Position.Period}교시 {slot.Lesson.Subject}";
-            if (slot.Fixed && !state.Manager)
-            { status.Text = what + ": 시간표 담당자가 정한 ‘교체하지 않는 시간’(창의적 체험활동 등)이라 바꿀 수 없습니다. 꼭 바꿔야 하면 시간표 담당자에게 요청하세요."; return; }
+            if (PickRefusal(slot, what) is { } refusal) { status.Text = refusal; return; }
             var away = !state.Dates.Contains(slot.Position.Date);
             var monday = DateTime.ParseExact(slot.Position.Date, "yyyy-MM-dd", CultureInfo.InvariantCulture); monday = monday.AddDays(-((int)monday.DayOfWeek + 6) % 7);
             if (away && state.Plan?.SwapWeeks is { } allowed && Math.Abs((monday - state.Week).Days) / 7 > allowed)
             { status.Text = what + (allowed == 0 ? ": 이 학교는 같은 주의 수업끼리만 바꿀 수 있습니다." : $": 이 학교는 {allowed}주 안의 수업끼리만 바꿀 수 있습니다. ‹ ›로 가까운 주로 돌아가세요."); return; }
-            var options = (await source.Send("api/timetable/swap-options", new TimetableSwapOptionsRequest(state.Dates, state.Dependencies, state.Exchanges, slot.Position, true)))
-                .Deserialize(MobileJson.Default.TimetableSwapOptionArray)!;
+            var options = await LocalEngine(state.Dependencies, state.Exchanges) is { } local ? local.Options(slot.Position, state.Dates)
+                : (await source.Send("api/timetable/swap-options", new TimetableSwapOptionsRequest(state.Dates, state.Dependencies, state.Exchanges, slot.Position, true)))
+                    .Deserialize(MobileJson.Default.TimetableSwapOptionArray)!;
             if (!MacScheduleActive(source)) return;
             state.Pick = slot; state.Options = options.ToDictionary(o => o.Target);
             if (state.Cells.TryGetValue(slot.Position, out var picked)) picked.BackgroundColor = SwapPick;
@@ -135,19 +144,20 @@ public sealed partial class MessengerPage
                 : what + (clean > 0 ? $": 초록색 {clean}칸과 바로 바꿀 수 있습니다." : ":") + (tangled > 0 ? $" 주황 {tangled}칸은 바꾸면 수업이 겹쳐 하나를 더 옮겨야 합니다." : "") +
                   (hidden > 0 ? $" ‘모든 선생님 보기’를 켜면 {hidden}칸이 더 보입니다." : "") + further;
         }
-        async Task Apply(TimetableSwapOption option)
+        // picker: the trade was chosen in 바꿀 시간 고르기; a lesson it leaves without a time of its own is offered next.
+        async Task Apply(TimetableSwapOption option, ContentPage? picker = null)
         {
-            if ((state.Exchanges?.Length ?? 0) + option.Exchanges.Length > 12)
-                throw new InvalidOperationException("한 번에 신청할 수 있는 교체는 12쌍까지입니다. 지금까지 바꾼 내용을 먼저 신청하세요.");
-            var slots = state.Plan!.Slots.ToDictionary(s => s.Position, s => s.Lesson);
-            // A lesson carried from another week is not on this board but names the trade all the same.
-            if (state.Pick is { } picked) slots.TryAdd(picked.Position, picked.Lesson);
-            string Lesson(TimetablePosition p) => slots.TryGetValue(p, out var l) ? $"{p.Period}교시 {l.Subject}({l.TeacherName})" : p.Period + "교시";
-            string Line(TimetableExchange e) => $"{BoardDay(e.First.Date)} {(slots.TryGetValue(e.First, out var l) ? l.ClassName : "")} {Lesson(e.First)}  ↔  " +
-                (e.Second.Date == e.First.Date ? "" : BoardDay(e.Second.Date) + " ") + Lesson(e.Second);
-            state.Moves.Add((option, string.Join("\n", option.Exchanges.Select((e, i) => (i == 0 ? "" : "함께 이동(묶음) · ") + Line(e)))));
+            if ((state.Exchanges?.Length ?? 0) + option.Exchanges.Length > 30)
+                throw new InvalidOperationException("한 번에 신청할 수 있는 교체는 30쌍까지입니다. 지금까지 바꾼 내용을 먼저 신청하세요.");
+            state.Moves.Add((option, MoveLabel(option)));
             state.RequestId = null; state.Carry = null;
+            if (picker is not null && Navigation.NavigationStack.LastOrDefault() == picker) await Navigation.PopAsync();
             await Load();
+            if (picker is not null && (await Unplaced()).Lessons is { Length: > 0 } waiting)
+            {
+                await Picker(waiting[0], $"맞바꿨습니다. 같은 시간에 겹친 수업 {waiting.Length}개의 자리를 정해야 합니다. ‘자동으로 정리해 보기’도 쓸 수 있습니다.");
+                return;
+            }
             status.Text = Tangle() is { } tangle ? "수업을 맞바꿨습니다. " + tangle
                 : option.Exchanges.Length > 1 ? $"수업을 맞바꿨습니다. 묶음수업 {option.Exchanges.Length}개 학급이 함께 움직였습니다." : "수업을 맞바꿨습니다. 아래 ‘변경 기록’을 확인한 뒤 신청하세요.";
         }
@@ -157,7 +167,273 @@ public sealed partial class MessengerPage
             if (state.Plan?.Overlaps is not { Length: > 0 } overlaps) return null;
             var lessons = state.Plan.Slots.ToDictionary(s => s.Position, s => s.Lesson);
             var who = overlaps.Select(p => lessons.TryGetValue(p, out var l) ? $"{l.TeacherName} 선생님 {BoardDay(p.Date)} {p.Period}교시" : "").Where(t => t.Length > 0).Distinct().Take(3);
-            return string.Join(", ", who) + " 수업이 겹칩니다(주황 칸). 겹친 수업 하나를 더 옮기면 신청할 수 있습니다.";
+            return string.Join(", ", who) + " 수업이 겹칩니다(주황 칸). 아래 ‘자리 못 잡은 수업’에서 자리를 정하거나 ‘자동으로 정리해 보기’를 누르면 신청할 수 있습니다.";
+        }
+
+        // ── 바꿀 시간 고르기, as on Windows (TimetableWindow.Picker.cs) ──
+        static DateTime MondayOf(DateTime day) => day.AddDays(-(((int)day.DayOfWeek + 6) % 7));
+        static DateTime DayOf(string date) => DateTime.ParseExact(date, "yyyy-MM-dd", CultureInfo.InvariantCulture);
+        // The lesson's own week and as many weeks around it as the school allows, from this week on, today included.
+        string[] PickerDates(TimetablePosition at)
+        {
+            var weeks = Math.Clamp(state.Plan?.SwapWeeks ?? 2, 0, 4);
+            var today = DateTime.UtcNow.AddHours(9).Date;
+            var pickMonday = MondayOf(DayOf(at.Date));
+            var first = pickMonday.AddDays(-7 * weeks); if (first < MondayOf(today)) first = MondayOf(today);
+            var dates = new List<string>();
+            for (var monday = first; monday <= pickMonday.AddDays(7 * weeks); monday = monday.AddDays(7))
+                for (var d = 0; d < 5; d++)
+                    if (monday.AddDays(d) >= today) dates.Add(monday.AddDays(d).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+            return dates.Take(25).ToArray();
+        }
+        // Another teacher's lesson may be moved only while the request leaves it at the same time as another of its teacher.
+        string? PickRefusal(TimetablePlanSlot slot, string what)
+        {
+            var moved = (state.Exchanges ?? []).Any(e => e.First == slot.Position || e.Second == slot.Position);
+            var untangling = !moved && (state.Plan?.Overlaps ?? []).Contains(slot.Position);
+            if (!slot.Mine && !state.Manager && slot.BundleName is null && !untangling) return "내 수업만 옮길 수 있습니다. 내 수업은 파란색으로 표시됩니다.";
+            if (slot.Fixed && !state.Manager) return what + ": 시간표 담당자가 정한 ‘교체하지 않는 시간’(창의적 체험활동 등)이라 바꿀 수 없습니다. 꼭 바꿔야 하면 시간표 담당자에게 요청하세요.";
+            return null;
+        }
+        static string LessonName(TimetablePosition at, TimetableSlot lesson) =>
+            $"{BoardDay(at.Date)} {BoardClass(lesson.ClassName)} {at.Period}교시 {lesson.Subject}" + (lesson.TeacherName.Length > 0 ? $" · {lesson.TeacherName}" : "");
+        async Task<SwapEngine?> LocalEngine(string[] dependencies, TimetableExchange[]? exchanges)
+        {
+            if (state.DataMissing) return null;
+            var key = string.Join(",", dependencies);
+            if (!state.Data.TryGetValue(key, out var data))
+            {
+                try { data = state.Data[key] = (await source.Send("api/timetable/swap-data", new TimetableSwapDataRequest(dependencies))).Deserialize(MobileJson.Default.TimetableSwapData)!; }
+                catch (MessengerApiRefusal refusal) when (refusal.Status is 404 or 405) { state.DataMissing = true; return null; }
+            }
+            var engine = new SwapEngine(data);
+            if (!engine.Draft(exchanges)) { state.Data.Remove(key); throw new InvalidOperationException("그사이 시간표가 바뀌었습니다. ‘모두 되돌리기’를 누른 뒤 다시 고르세요."); }
+            foreach (var (position, lesson) in engine.Lessons) state.Known[position] = lesson;
+            return engine;
+        }
+        static string[] EngineDates(SwapEngine engine, TimetablePosition at) => engine.Data.Dates.Where(d => engine.Within(at, at with { Date = d })).ToArray();
+        async Task<TimetableSwapPlan> PlanOf(string[] dates, string[]? classes, TimetableExchange[]? exchanges) =>
+            (await source.Send("api/timetable/swap-plan", new TimetableSwapPlanRequest(dates, state.Dependencies, exchanges, classes))).Deserialize(MobileJson.Default.TimetableSwapPlan)!;
+        // The lessons left at the same time as another lesson of their teacher that can still move, and whether two moved
+        // lessons now clash (then only undoing a trade helps).
+        async Task<(TimetablePlanSlot[] Lessons, bool Stuck)> Unplaced()
+        {
+            var overlaps = state.Plan?.Overlaps ?? [];
+            if (overlaps.Length == 0) return ([], false);
+            var changed = (state.Exchanges ?? []).SelectMany(e => new[] { e.First, e.Second }).ToHashSet();
+            var movable = overlaps.Where(p => !changed.Contains(p)).Distinct().ToArray();
+            if (movable.Length == 0) return ([], true);
+            if (await LocalEngine(state.Dependencies, state.Exchanges) is { } local)
+                return (local.Slots(movable.Select(p => p.ClassId).Distinct()).Where(s => movable.Contains(s.Position))
+                    .OrderBy(s => s.Position.Date, StringComparer.Ordinal).ThenBy(s => s.Position.Period).ToArray(), false);
+            var plan = await PlanOf(movable.Select(p => p.Date).Distinct().Order(StringComparer.Ordinal).Take(25).ToArray(), movable.Select(p => p.ClassId).Distinct().ToArray(), state.Exchanges);
+            foreach (var slot in plan.Slots) state.Known[slot.Position] = slot.Lesson;
+            return (plan.Slots.Where(s => movable.Contains(s.Position)).OrderBy(s => s.Position.Date, StringComparer.Ordinal).ThenBy(s => s.Position.Period).ToArray(), false);
+        }
+        string MoveLabel(TimetableSwapOption option)
+        {
+            var slots = new Dictionary<TimetablePosition, TimetableSlot>(state.Known);
+            foreach (var s in state.Plan?.Slots ?? []) slots[s.Position] = s.Lesson;
+            if (state.Pick is { } picked) slots.TryAdd(picked.Position, picked.Lesson);
+            string Lesson(TimetablePosition p) => slots.TryGetValue(p, out var l) ? $"{p.Period}교시 {l.Subject}({l.TeacherName})" : p.Period + "교시";
+            string Line(TimetableExchange e) => $"{BoardDay(e.First.Date)} {(slots.TryGetValue(e.First, out var l) ? l.ClassName : "")} {Lesson(e.First)}  ↔  " +
+                (e.Second.Date == e.First.Date ? "" : BoardDay(e.Second.Date) + " ") + Lesson(e.Second);
+            return string.Join("\n", option.Exchanges.Select((e, i) => (i == 0 ? "" : "함께 이동(묶음) · ") + Line(e)));
+        }
+        // The server finds the fewest further trades that give every waiting lesson a time; they join the record one by one.
+        async Task AutoUntangle(ContentPage? from)
+        {
+            var (lessons, stuck) = await Unplaced();
+            if (stuck || lessons.Length == 0) { status.Text = stuck ? "바꾼 수업끼리 겹쳐 자동으로 정리할 수 없습니다. 마지막 변경을 되돌리세요." : "자리 못 잡은 수업이 없습니다."; return; }
+            TimetableSwapOption[] steps;
+            if (await LocalEngine(state.Dependencies, state.Exchanges) is { } local)
+            {
+                status.Text = "정리할 방법을 찾는 중…";
+                steps = await Task.Run(() => local.Untangle());
+                // Each trade is named from the timetable as the trades before it leave it.
+                var named = await LocalEngine(state.Dependencies, state.Exchanges);
+                foreach (var step in steps)
+                {
+                    foreach (var (position, lesson) in named!.Lessons) state.Known[position] = lesson;
+                    state.Moves.Add((step, "자동 정리 · " + MoveLabel(step)));
+                    named.Try(step.Exchanges, teachers: false);
+                }
+                if (steps.Length > 0)
+                {
+                    state.RequestId = null; state.Carry = null;
+                    if (from is not null && Navigation.NavigationStack.LastOrDefault() == from) await Navigation.PopAsync();
+                    await Load();
+                    status.Text = Tangle() is { } left ? $"{steps.Length}번 더 바꿨지만 아직 겹친 수업이 있습니다. " + left : $"자동으로 {steps.Length}번 더 바꿔 모든 수업이 자리를 잡았습니다. 아래 변경 기록을 확인한 뒤 신청하세요.";
+                    return;
+                }
+            }
+            else
+            {
+                var dates = lessons.SelectMany(l => PickerDates(l.Position)).Distinct().Order(StringComparer.Ordinal).Take(25).ToArray();
+                steps = (await source.Send("api/timetable/swap-untangle", new TimetableUntangleRequest(dates, state.Dependencies, state.Exchanges!))).Deserialize(MobileJson.Default.TimetableSwapOptionArray)!;
+            }
+            if (steps.Length == 0) { status.Text = "자동으로 정리할 방법을 찾지 못했습니다. 자리 못 잡은 수업을 하나씩 눌러 직접 고르거나, 마지막 변경을 되돌려 다른 시간을 고르세요."; return; }
+            foreach (var step in steps)
+            {
+                var ends = step.Exchanges.SelectMany(e => new[] { e.First, e.Second }).ToArray();
+                var plan = await PlanOf(ends.Select(p => p.Date).Distinct().ToArray(), ends.Select(p => p.ClassId).Distinct().ToArray(), state.Exchanges);
+                foreach (var slot in plan.Slots) state.Known[slot.Position] = slot.Lesson;
+                state.Moves.Add((step, "자동 정리 · " + MoveLabel(step)));
+            }
+            state.RequestId = null; state.Carry = null;
+            if (from is not null && Navigation.NavigationStack.LastOrDefault() == from) await Navigation.PopAsync();
+            await Load();
+            status.Text = Tangle() is { } tangle ? $"{steps.Length}번 더 바꿨지만 아직 겹친 수업이 있습니다. " + tangle
+                : $"자동으로 {steps.Length}번 더 바꿔 모든 수업이 자리를 잡았습니다. 아래 변경 기록을 확인한 뒤 신청하세요.";
+        }
+        // "자리 못 잡은 수업": the lessons to give a time of their own before the request can be sent.
+        View UnplacedTray((TimetablePlanSlot[] Lessons, bool Stuck) unplaced, TimetablePosition? showing, ContentPage? from)
+        {
+            var stack = new VerticalStackLayout { Spacing = 6 };
+            if (unplaced.Stuck)
+            {
+                stack.Add(Text("바꾼 수업끼리 같은 시간에 겹쳤습니다", 13, true));
+                var note = Text("한 번 옮긴 수업은 다시 옮기지 않습니다. ‘마지막 변경 되돌리기’로 되돌린 뒤 다른 시간을 고르세요.", 12); note.TextColor = Muted; stack.Add(note);
+            }
+            else
+            {
+                var top = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Auto) }, ColumnSpacing = 12 };
+                var heading = new VerticalStackLayout { Spacing = 2 };
+                heading.Add(Text($"자리 못 잡은 수업 {unplaced.Lessons.Length}개", 13, true));
+                var note = Text("방금 바꾼 수업과 같은 시간에 겹친 선생님의 수업입니다. 하나씩 눌러 옮길 시간을 고르세요. 모두 자리를 잡아야 신청할 수 있습니다.", 12); note.TextColor = Muted; heading.Add(note);
+                top.Add(heading);
+                var auto = DesktopButton("자동으로 정리해 보기", null, true); auto.AutomationId = "mac-board-untangle"; auto.FontSize = 13; auto.VerticalOptions = LayoutOptions.Center;
+                ToolTipProperties.SetText(auto, "남은 수업들을 규칙에 맞게 옮기는 방법을 찾아 변경 기록에 더합니다. 마음에 들지 않으면 되돌릴 수 있습니다.");
+                auto.Clicked += async (_, _) => await Act(() => AutoUntangle(from));
+                top.Add(auto, 1); stack.Add(top);
+                var chips = new FlexLayout { Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap };
+                foreach (var lesson in unplaced.Lessons)
+                {
+                    var here = lesson.Position == showing;
+                    var chip = new Button { Text = LessonName(lesson.Position, lesson.Lesson) + (here ? "  · 지금 고르는 중" : "  ›"), IsEnabled = !here, FontSize = 13, Padding = new Thickness(10, 2),
+                        Margin = new Thickness(0, 0, 8, 6), BackgroundColor = Colors.Transparent, BorderColor = Line, BorderWidth = 1, CornerRadius = 8, TextColor = Blue, AutomationId = "mac-board-unplaced" };
+                    var target = lesson; chip.Clicked += async (_, _) => await Act(async () =>
+                    {
+                        if (from is not null && Navigation.NavigationStack.LastOrDefault() == from) await Navigation.PopAsync();
+                        await Picker(target);
+                    });
+                    chips.Add(chip);
+                }
+                stack.Add(chips);
+            }
+            var tray = DesktopPanel(stack, 12, SwapTangle); tray.Stroke = SwapOverlap;
+            return tray;
+        }
+
+        // The picked lesson's class over every week it may trade with: green trades at once, orange ones leave a lesson to place.
+        async Task Picker(TimetablePlanSlot slot, string? note = null)
+        {
+            var what = LessonName(slot.Position, slot.Lesson);
+            if (PickRefusal(slot, what) is { } refusal) { status.Text = refusal; return; }
+            string[] dates; Dictionary<TimetablePosition, TimetableSwapOption> options; TimetableSwapPlan plan;
+            if (await LocalEngine(state.Dependencies, state.Exchanges) is { } local)
+            {
+                dates = EngineDates(local, slot.Position);
+                options = local.Options(slot.Position, dates).ToDictionary(o => o.Target);
+                plan = new TimetableSwapPlan(local.Data.Revision, local.Slots([slot.Position.ClassId], dates), null, null, local.Data.SwapWeeks);
+            }
+            else
+            {
+                dates = PickerDates(slot.Position);
+                options = (await source.Send("api/timetable/swap-options", new TimetableSwapOptionsRequest(dates, state.Dependencies, state.Exchanges, slot.Position, true)))
+                    .Deserialize(MobileJson.Default.TimetableSwapOptionArray)!.ToDictionary(o => o.Target);
+                plan = await PlanOf(dates, [slot.Position.ClassId], state.Exchanges);
+            }
+            if (!MacScheduleActive(source)) return;
+            foreach (var lesson in plan.Slots) state.Known[lesson.Position] = lesson.Lesson;
+            var unplaced = await Unplaced();
+            var changed = (state.Exchanges ?? []).SelectMany(e => new[] { e.First, e.Second }).ToHashSet();
+            var picker = DesktopPage("바꿀 시간 고르기"); var frame = (Grid)picker.Content;
+            var stack = new VerticalStackLayout { Padding = new Thickness(24, 16), Spacing = 10 };
+            frame.Add(new ScrollView { Content = stack }, 0, 1);
+            stack.Add(Text("바꿀 시간 고르기", 22, true));
+            var picked = new VerticalStackLayout { Spacing = 2 };
+            var label = Text("옮길 수업", 12, true); label.TextColor = Blue; picked.Add(label); picked.Add(Text(what, 15, true));
+            var together = options.Values.Select(o => o.Exchanges.Length).DefaultIfEmpty(1).Max();
+            if (slot.BundleName is { } bundle) { var b = Text($"묶음수업 ‘{bundle}’" + (together > 1 ? $" · {together}개 반이 함께 옮겨집니다" : " · 묶인 반이 함께 옮겨집니다"), 12); b.TextColor = Muted; picked.Add(b); }
+            stack.Add(DesktopPanel(picked, 12, Pale));
+            var clean = options.Values.Count(o => !o.Overlap); var tangled = options.Count - clean; var weeks = state.Plan?.SwapWeeks ?? 2;
+            var guide = Text(note ?? (options.Count == 0
+                ? "바꿀 수 있는 시간이 없습니다. 지난 수업이거나, 수업 불가로 표시된 시간이거나, 묶인 반 선생님들의 시간이 맞지 않습니다. ‘교체 도우미’를 써 보거나 시간표 담당자에게 문의하세요."
+                : (clean > 0 ? $"초록 칸 {clean}곳은 누르면 바로 맞바뀝니다." : "바로 바꿀 수 있는 칸은 없습니다.") +
+                  (tangled > 0 ? $" 주황 칸 {tangled}곳은 바꾸면 다른 선생님 수업이 같은 시간에 겹쳐, 그 수업의 자리를 한 번 더 정해야 합니다." : "") +
+                  (weeks > 0 ? $" {(weeks == 2 ? "다다음 주" : weeks == 1 ? "다음 주" : weeks + "주 뒤")}까지 보여 줍니다." : " 이 학교는 같은 주 안에서만 바꿉니다.")), 13);
+            guide.TextColor = Muted; guide.AutomationId = "mac-picker-note"; stack.Add(guide);
+            var legend = new HorizontalStackLayout { Spacing = 4 };
+            void Key(string text, Color color)
+            {
+                legend.Add(new Border { WidthRequest = 13, HeightRequest = 13, BackgroundColor = color, Stroke = Line, StrokeThickness = 1, StrokeShape = new RoundRectangle { CornerRadius = 3 }, VerticalOptions = LayoutOptions.Center });
+                var t = Text(text, 12); t.TextColor = Muted; t.Margin = new Thickness(0, 0, 10, 0); legend.Add(t);
+            }
+            Key("옮길 수업", SwapPick); Key("바로 바꿀 수 있음", SwapOption); Key("바꾸면 겹침 생김", SwapTangle); Key("이번 신청으로 바뀐 칸", ChangeTint); Key("교체하지 않는 시간", FixedTint);
+            stack.Add(legend);
+            var today = DateTime.UtcNow.AddHours(9).Date;
+            var lessons = plan.Slots.ToDictionary(s => s.Position);
+            var periods = Math.Max(7, plan.Slots.Select(s => s.Position.Period).DefaultIfEmpty(7).Max());
+            var cards = new FlexLayout { Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap };
+            foreach (var monday in dates.Select(d => MondayOf(DayOf(d))).Distinct())
+            {
+                var week = new VerticalStackLayout { Spacing = 6 };
+                var ahead = (monday - MondayOf(today)).Days / 7;
+                week.Add(Text((ahead switch { 0 => "이번 주", 1 => "다음 주", 2 => "다다음 주", _ => ahead + "주 뒤" }) + $" · {monday:M.d} ~ {monday.AddDays(4):M.d}", 13, true));
+                var grid = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
+                grid.ColumnDefinitions.Add(new(new GridLength(26))); for (var d = 0; d < 5; d++) grid.ColumnDefinitions.Add(new(new GridLength(78)));
+                grid.RowDefinitions.Add(new(GridLength.Auto)); for (var p = 1; p <= periods; p++) grid.RowDefinitions.Add(new(new GridLength(44)));
+                for (var d = 0; d < 5; d++)
+                {
+                    var day = monday.AddDays(d); var head = Text(day.ToString("ddd M.d", KoreanCulture), 12, day == today); head.TextColor = day == today ? Blue : Muted; head.HorizontalTextAlignment = TextAlignment.Center;
+                    grid.Add(head, d + 1, 0);
+                }
+                for (var p = 1; p <= periods; p++)
+                {
+                    var number = Text(p.ToString(CultureInfo.InvariantCulture), 11); number.TextColor = Faint; number.HorizontalTextAlignment = TextAlignment.Center; number.VerticalTextAlignment = TextAlignment.Center;
+                    grid.Add(number, 0, p);
+                    for (var d = 0; d < 5; d++)
+                    {
+                        var at = new TimetablePosition(monday.AddDays(d).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), slot.Position.ClassId, p);
+                        var here = lessons.GetValueOrDefault(at); var option = options.GetValueOrDefault(at); var isPick = at == slot.Position; var past = monday.AddDays(d) < today;
+                        var cell = new VerticalStackLayout { Spacing = 0, VerticalOptions = LayoutOptions.Center };
+                        var subject = Text(here?.Lesson.Subject is { Length: > 0 } s ? s : past ? "" : "–", 12, true); subject.HorizontalTextAlignment = TextAlignment.Center; subject.LineBreakMode = LineBreakMode.TailTruncation; subject.MaxLines = 1; cell.Add(subject);
+                        if (here?.Lesson.TeacherName is { Length: > 0 } teacher) { var who = Text(teacher, 10); who.TextColor = Muted; who.HorizontalTextAlignment = TextAlignment.Center; who.LineBreakMode = LineBreakMode.TailTruncation; cell.Add(who); }
+                        var fill = isPick ? SwapPick : option is { Overlap: false } ? SwapOption : option is not null ? SwapTangle : changed.Contains(at) ? ChangeTint : here?.Fixed == true ? FixedTint : Surface;
+                        var box = new Border { Content = cell, BackgroundColor = fill, Stroke = isPick ? Blue : option is null ? Line : option.Overlap ? SwapOverlap : Color.FromArgb("#3E9A5C"),
+                            StrokeThickness = isPick || option is not null ? 2 : 1, StrokeShape = new RoundRectangle { CornerRadius = 6 }, Padding = new Thickness(3, 2) };
+                        if (past || here is null && option is null) box.Opacity = past ? 0.4 : 0.7;
+                        var kind = isPick ? "옮길 수업" : option is null ? "" : option.Overlap ? "바꾸면 겹침" : "바꾸기";
+                        SemanticProperties.SetDescription(box, $"{BoardDay(at.Date)} {at.Period}교시 {here?.Lesson.Subject} {kind}".Trim());
+                        if (here is not null) ToolTipProperties.SetText(box, LessonName(at, here.Lesson) + (option is null ? "" : option.Overlap ? "\n바꾸면 다른 선생님 수업이 같은 시간에 겹칩니다. 바꾼 뒤 그 수업의 자리를 한 번 더 정합니다." : "\n누르면 맞바꿉니다."));
+                        if (option is not null)
+                        {
+                            box.AutomationId = "mac-picker-option";
+                            var chosen = option; var tap = new TapGestureRecognizer(); tap.Tapped += async (_, _) => await Act(() => Apply(chosen, picker)); box.GestureRecognizers.Add(tap);
+                        }
+                        grid.Add(box, d + 1, p);
+                    }
+                }
+                week.Add(grid);
+                cards.Add(DesktopPanel(week, 12));
+                ((View)cards.Children.Last()).Margin = new Thickness(0, 0, 12, 12);
+            }
+            stack.Add(cards);
+            if (unplaced.Lessons.Length > 0 || unplaced.Stuck) stack.Add(UnplacedTray(unplaced, slot.Position, picker));
+            if (state.Moves.Count > 0)
+            {
+                var edits = new HorizontalStackLayout { Spacing = 8, HorizontalOptions = LayoutOptions.End };
+                Button Edit(string text, Action change)
+                {
+                    var button = new Button { Text = text, FontSize = 13, BackgroundColor = Colors.Transparent, BorderWidth = 0, TextColor = Blue, Padding = new Thickness(8, 2) };
+                    button.Clicked += async (_, _) => await Act(async () => { change(); state.RequestId = null; if (Navigation.NavigationStack.LastOrDefault() == picker) await Navigation.PopAsync(); await Load(); });
+                    return button;
+                }
+                edits.Add(Edit("마지막 변경 되돌리기", () => state.Moves.RemoveAt(state.Moves.Count - 1))); edits.Add(Edit("처음으로", state.Moves.Clear));
+                stack.Add(edits);
+            }
+            await Navigation.PushAsync(picker);
         }
         // Marks or unmarks one period as impossible to teach: the signed-in teacher's own, or any teacher's for the timetable manager.
         async Task Mark(string day, int period, string teacherKey, string teacherName, bool own)
@@ -184,8 +460,8 @@ public sealed partial class MessengerPage
             if (state.Carry is not null) { state.Carry = null; if (state.CarryChip is { } chip) chip.IsVisible = false; }
             if (lessons.Length == 0) { ClearPick(); status.Text = ""; return; }
             var slot = lessons.FirstOrDefault(l => l.Mine) ?? lessons[0];
-            if (state.Pick?.Position == slot.Position) return;
-            _ = Act(() => PickLesson(slot));
+            // A tap on a lesson lights this week's trades on the board and opens 바꿀 시간 고르기 for every week it may trade with.
+            _ = Act(async () => { if (state.Pick?.Position != slot.Position) await PickLesson(slot); if (state.Pick?.Position == slot.Position) await Picker(slot); });
         }
 
         // 교체 도우미: the teacher says which periods to empty; the server finds whole requests that keep every rule, same-day
@@ -234,9 +510,21 @@ public sealed partial class MessengerPage
                 find.IsEnabled = false; find.Text = "찾는 중…";
                 try
                 {
-                    var found = (await source.Send("api/timetable/swap-suggestions", new TimetableSuggestionRequest(dates, [], null, vacate))).Deserialize(MobileJson.Default.TimetableSuggestionArray)!;
-                    var plan = (await source.Send("api/timetable/swap-plan", new TimetableSwapPlanRequest(dates, [], null))).Deserialize(MobileJson.Default.TimetableSwapPlan)!;
-                    var lessons = plan.Slots.ToDictionary(s => s.Position, s => s.Lesson);
+                    TimetableSuggestion[] found; Dictionary<TimetablePosition, TimetableSlot> lessons; TimetableUnavailable[] marked;
+                    // The search runs on this Mac with the lessons the server sent; an older server still answers it itself.
+                    if (await LocalEngine([], null) is { } local)
+                    {
+                        if (!local.Data.Dates.Contains(day)) throw new InvalidOperationException("교체 도우미는 이번 주부터 2주 뒤까지의 수업일에 씁니다.");
+                        var result = await Task.Run(() => local.Suggest(vacate));
+                        if (result.Problem is { } problem) throw new InvalidOperationException(problem);
+                        found = result.Plans; lessons = local.Lessons.ToDictionary(l => l.Key, l => l.Value); marked = local.Data.Unavailable;
+                    }
+                    else
+                    {
+                        found = (await source.Send("api/timetable/swap-suggestions", new TimetableSuggestionRequest(dates, [], null, vacate))).Deserialize(MobileJson.Default.TimetableSuggestionArray)!;
+                        var plan = (await source.Send("api/timetable/swap-plan", new TimetableSwapPlanRequest(dates, [], null))).Deserialize(MobileJson.Default.TimetableSwapPlan)!;
+                        lessons = plan.Slots.ToDictionary(s => s.Position, s => s.Lesson); marked = plan.Unavailable ?? [];
+                    }
                     if (found.Length == 0) { note.Text = what + SchoolMessenger.Desktop.Josa.Eul(what) + " 비울 교체안이 교체할 수 있는 범위 안에 없습니다. 교시를 줄이거나, 표에서 직접 옮기거나, 관련 선생님과 상의해 보세요."; return; }
                     // Ideas may reach into the weeks lessons trade across; their lessons are read a week at a time.
                     foreach (var week in found.SelectMany(f => f.Exchanges).SelectMany(e => new[] { e.First.Date, e.Second.Date }).Where(d => !dates.Contains(d))
@@ -286,7 +574,7 @@ public sealed partial class MessengerPage
                                 {
                                     var me = source.Session.GetProperty("user").GetProperty("id").GetString()!;
                                     var open = dates.Where(d => string.CompareOrdinal(d, today) >= 0).ToArray();
-                                    var times = (plan.Unavailable ?? []).Where(u => u.TeacherId == me && open.Contains(u.Date)).Select(u => new TimetableTime(u.Date, u.Period)).Concat(vacate).Distinct().ToArray();
+                                    var times = marked.Where(u => u.TeacherId == me && open.Contains(u.Date)).Select(u => new TimetableTime(u.Date, u.Period)).Concat(vacate).Distinct().ToArray();
                                     await source.Send("api/timetable/unavailable", new TimetableUnavailableUpdate(open, times), method: HttpMethod.Put);
                                 }
                                 var replaced = state.Moves.Count;
@@ -308,7 +596,7 @@ public sealed partial class MessengerPage
             await Navigation.PushAsync(help);
         }
 
-        View Arrange(TimetableSwap[] pending)
+        View Arrange(TimetableSwap[] pending, (TimetablePlanSlot[] Lessons, bool Stuck) unplaced)
         {
             var plan = state.Plan!;
             var root = new Grid { RowDefinitions = { new(GridLength.Auto), new(GridLength.Auto), new(GridLength.Star), new(GridLength.Auto) }, RowSpacing = 6 };
@@ -360,8 +648,8 @@ public sealed partial class MessengerPage
 
             // How to use it, or what just happened, and the colour key on the right.
             var under = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Auto) }, ColumnSpacing = 12 };
-            if (status.Text.Length == 0) status.Text = "옮길 수업을 누르면 바꿀 수 있는 수업이 초록색으로 표시됩니다. 초록 칸을 누르면 두 수업이 맞바뀝니다." +
-                (plan.SwapWeeks is > 0 ? " 다른 주 수업과 바꾸려면 수업을 고른 채 ‹ ›로 주를 넘기세요." : "");
+            if (status.Text.Length == 0) status.Text = "옮길 수업을 누르면 ‘바꿀 시간 고르기’가 열려 " +
+                (plan.SwapWeeks is > 0 ? "이번 주부터 " + (plan.SwapWeeks == 1 ? "다음 주" : plan.SwapWeeks == 2 ? "다다음 주" : plan.SwapWeeks + "주 뒤") + "까지" : "이번 주 안에서") + " 바꿀 수 있는 시간이 초록색으로 보입니다.";
             (status.Parent as Layout)?.Remove(status); under.Add(status);
             var legend = new HorizontalStackLayout { Spacing = 4, VerticalOptions = LayoutOptions.Start };
             void Key(string label, Color color)
@@ -379,7 +667,10 @@ public sealed partial class MessengerPage
             root.Add(under, 0, 1);
 
             root.Add(BoardTable(pending), 0, 2);
-            root.Add(Record(), 0, 3);
+            var bottom = new VerticalStackLayout { Spacing = 8 };
+            if (unplaced.Lessons.Length > 0 || unplaced.Stuck) bottom.Add(UnplacedTray(unplaced, null, null));
+            bottom.Add(Record());
+            root.Add(bottom, 0, 3);
             return root;
         }
 

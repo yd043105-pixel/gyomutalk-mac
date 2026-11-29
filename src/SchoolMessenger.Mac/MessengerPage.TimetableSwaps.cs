@@ -86,6 +86,9 @@ public sealed partial class MessengerPage
                 foreach (var dep in swap.Dependencies)
                     panel.Add(Text("선행 · " + (byId.TryGetValue(dep, out var parent) ? MacSwapTitle(parent) : dep[..8]), 12));
                 if (swap.Reason.Length > 0) panel.Add(Text("사유 · " + swap.Reason, 12));
+                // The server says why a waiting request can no longer be approved, and what to do instead.
+                if (swap.Hold is { Length: > 0 } hold)
+                { var held = Text($"승인할 수 없음 · {hold} 반려하거나 신청을 취소한 뒤 다시 신청하세요.", 12); held.TextColor = Danger; panel.Add(held); }
                 if (swap.ReviewedAt is { } at) panel.Add(Text($"{swap.ReviewerName} · {Date(at)}", 12));
                 if (swap.Status is "pending" or "review")
                 {
@@ -106,8 +109,8 @@ public sealed partial class MessengerPage
         // How far apart traded lessons may be, for the whole school. A server without the setting shows no choice.
         if (manager && setup.TryGetProperty("swapWeeks", out var range) && range.ValueKind == JsonValueKind.Number)
         {
-            (int Weeks, string Label)[] choices = [(0, "같은 주만"), (1, "다음 주까지"), (2, "2주 뒤까지"), (3, "3주 뒤까지"), (4, "4주 뒤까지")];
-            var weeks = new Picker { Title = "교체할 수 있는 범위", ItemsSource = choices.Select(c => c.Label).ToList(), SelectedIndex = Array.FindIndex(choices, c => c.Weeks == range.GetInt32()), WidthRequest = 160, AutomationId = "mac-swap-range" };
+            (int Weeks, string Label)[] choices = [(0, "같은 주만"), (1, "다음 주까지"), (2, "다다음 주까지 · 기본")];
+            var weeks = new Picker { Title = "교체할 수 있는 범위", ItemsSource = choices.Select(c => c.Label).ToList(), SelectedIndex = Array.FindIndex(choices, c => c.Weeks == range.GetInt32()), WidthRequest = 200, AutomationId = "mac-swap-range" };
             var label = Text("교체할 수 있는 범위", 13); label.VerticalOptions = LayoutOptions.Center;
             weeks.SelectedIndexChanged += async (_, _) =>
             {

@@ -22,14 +22,18 @@ public sealed partial class MessengerPage
             cards.Clear();status.Text=MacAi.StorageWarning??"";
             foreach(var provider in MacAi.Providers)
             {
+                // Free first, then the ones that cost money (same order and headings as Windows).
+                if(provider==MacAi.Providers.First(MacAi.Free)){var free=Text("무료",15,true);cards.Add(free);var why=Text("선생님 본인의 계정으로 따로 돈을 내지 않고 씁니다. 계정마다 사용 한도가 있습니다.",12);why.TextColor=Muted;cards.Add(why);}
+                if(provider==MacAi.Providers.First(p=>!MacAi.Free(p))){var paid=Text("유료 모델",15,true);paid.Margin=new Thickness(0,8,0,0);cards.Add(paid);var why=Text("유료 플랜이나 충전한 금액만큼 씁니다.",12);why.TextColor=Muted;cards.Add(why);}
                 var card=new VerticalStackLayout{Spacing=8};var connected=MacAi.Connected(provider);var inUse=MacAi.InUse==provider;
                 var head=new Grid{ColumnDefinitions={new(GridLength.Star),new(GridLength.Auto)}};
                 head.Add(Text(MacAi.Name(provider)+(inUse?" · 다듬기에 쓰는 중":""),16,true));
                 var state=Text(connected?"연결됨"+(provider==MacAi.ChatGpt&&MacAi.Email is{} mail?" · "+mail:""):"연결 안 됨",12,true);state.TextColor=connected?Success:Faint;head.Add(state,1);card.Add(head);
                 var about=Text(provider switch
                 {
-                    MacAi.ChatGpt=>"ChatGPT 계정으로 로그인하면 그 계정의 사용량으로 씁니다. 무료 계정도 됩니다(무료는 쓸 수 있는 모델이 정해져 있습니다). 따로 내는 돈은 없습니다.",
-                    MacAi.OpenRouter=>"열쇠 하나로 여러 회사 모델(Claude, Gemini, Llama 등)을 씁니다. 이름이 ‘:free’로 끝나는 모델은 무료이고, 나머지는 충전한 만큼 씁니다.",
+                    MacAi.ChatGpt=>"Plus·Pro 같은 유료 ChatGPT 플랜 계정으로 로그인해 그 플랜의 사용량으로 씁니다.",
+                    MacAi.Claude=>"Claude 개발자 콘솔(platform.claude.com)에서 받은 열쇠로 씁니다. Claude Pro·Max 구독은 다른 프로그램에서 쓸 수 없어, 쓴 만큼 따로 결제됩니다.",
+                    MacAi.OpenRouter=>"열쇠 하나로 여러 회사 모델(Claude, Gemini, Llama 등)을 씁니다. 충전한 만큼 쓰고, 이름이 ‘:free’로 끝나는 모델은 무료입니다.",
                     _=>"구글 계정으로 무료 열쇠를 받습니다. 무료 사용분은 하루 한도가 있고, 구글이 입력한 글을 서비스 개선에 쓸 수 있습니다."
                 },12);about.TextColor=Muted;card.Add(about);
                 var actions=new HorizontalStackLayout{Spacing=8};card.Add(actions);
@@ -46,7 +50,7 @@ public sealed partial class MessengerPage
                 }
                 else
                 {
-                    actions.Add(DesktopButton("키 받기 · 브라우저에서 열기",async()=>{await Launcher.Default.OpenAsync(new Uri(provider==MacAi.OpenRouter?MacAi.OpenRouterKeys:MacAi.GoogleKeys));}));
+                    actions.Add(DesktopButton("키 받기 · 브라우저에서 열기",async()=>{await Launcher.Default.OpenAsync(new Uri(provider switch{MacAi.OpenRouter=>MacAi.OpenRouterKeys,MacAi.Claude=>MacAi.ClaudeKeys,_=>MacAi.GoogleKeys}));}));
                     if(connected)actions.Add(DesktopButton("연결 끊기",async()=>{await MacAi.SignOut(provider);await Fill();}));
                     else
                     {
@@ -55,7 +59,7 @@ public sealed partial class MessengerPage
                         actions.Add(DesktopButton("연결",async()=>
                         {
                             status.Text="열쇠를 확인하는 중…";
-                            try{var models=await MacAi.Connect(provider,key.Text??"",CancellationToken.None);if(models.Length>0&&MacAi.Model(provider) is null)await MacAi.Choose(provider,models[0]);status.Text=MacAi.Name(provider)+"로 연결했습니다. 아래에서 모델을 고르세요.";}
+                            try{var models=await MacAi.Connect(provider,key.Text??"",CancellationToken.None);if(models.Length>0&&MacAi.Model(provider) is null)await MacAi.Choose(provider,provider==MacAi.Claude&&models.Contains("claude-opus-5-5")?"claude-opus-5-5":models[0]);status.Text=MacAi.Name(provider)+"로 연결했습니다. 아래에서 모델을 고르세요.";}
                             catch(MacAiException error){status.Text=error.Message;}
                             finally{key.Text="";}
                             await Fill();
@@ -116,7 +120,7 @@ public sealed partial class MessengerPage
         var provider=MacAi.InUse!;status.Text=MacAi.Name(provider)+"가 "+(whole?"본문을":"고른 글을")+" 다듬는 중…";
         try
         {
-            var answer=await MacAi.Ask(rewrite.Instructions,original,CancellationToken.None);status.Text="";
+            var answer=await MacAi.Ask(rewrite.Prompt(DateTime.Today),original,CancellationToken.None);status.Text="";
             await MacAiResult(rewrite.Label,original,answer,replaced=>
             {
                 var now=body.Text??"";

@@ -161,7 +161,6 @@ public sealed partial class MessengerPage
         SwitchRow("조직도 작게 보기","조직도에서 한 사람을 한 줄로 작게 보여 스크롤을 덜 합니다.",MacCompactRoster,on=>MacCompactRoster=on,"mac-setting-compact");
         if(MacFeature("ai"))SettingRow("AI 연결",()=>MacAiSettings());
         SettingRow("비밀번호 변경",()=>{OfficePasswordChange();return Task.CompletedTask;});
-        SettingRow("개인정보 안내",PolicyMenu);SettingRow("개인정보 열람·정정·삭제 요청",PrivacyRequests);
         SettingRow("업데이트 내역",()=>ShowUpdates(true));SettingRow("오류 신고 · 개선 의견",Feedback);
         SettingRow("프로그램 업데이트",()=>MacUpdater.Settings(this));
         SettingRow("로그아웃",async()=>{try{await source.Logout();}finally{source.Dispose();if(api==source)api=null;Login();}});

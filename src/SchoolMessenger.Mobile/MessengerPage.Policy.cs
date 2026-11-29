@@ -37,13 +37,4 @@ public sealed partial class MessengerPage
             return new(policy.GetProperty("revision").GetString(),choices.Where(c=>c.Value.IsChecked).Select(c=>c.Key).ToArray());
         };
     }
-    async Task PolicyMenu()
-    {
-        var policy=await api!.Get("api/registration/policy");var page=new ContentPage{Title="개인정보 안내",BackgroundColor=BackgroundColor};var stack=new VerticalStackLayout{Padding=24,Spacing=16};page.Content=new ScrollView{Content=stack};
-        if(policy.GetProperty("message").GetString() is{Length:>0} message)stack.Add(Text(message,14));
-        stack.Add(Text("자료는 학교 서버 PC와 선생님 기기에만 저장하며, 관리는 학교 정보관리자 선생님이 맡습니다.",14));
-        stack.Add(Text("처리 주체: "+policy.GetProperty("operator").GetString()+"\n문의: "+policy.GetProperty("contact").GetString(),14));
-        foreach(var document in policy.GetProperty("documents").EnumerateArray()){var open=new Button{Text=document.GetProperty("title").GetString()};open.Clicked+=async(_,_)=>await ShowPolicy(policy,document);stack.Add(open);}
-        await Navigation.PushAsync(page);
-    }
 }
