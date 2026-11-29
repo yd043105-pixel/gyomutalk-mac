@@ -13,7 +13,7 @@ public sealed partial class MessengerPage
     internal async Task MacVerifyLogin(string address,string password)
     {
         Preferences.Default.Set("update-confirmed-sequence",999999);
-        api=new MessengerApi(address,true);await api.Login("admin",password,false);
+        api=new MessengerApi(address,true);await api.Login("head",password,false);
         var userId=api.Session.GetProperty("user").GetProperty("id").GetString();
         await MacSend(api,"api/messages",new JsonObject
         {

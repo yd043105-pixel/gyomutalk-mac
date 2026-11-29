@@ -32,12 +32,19 @@ try{
     if(!ready)await delay(250);
   }
   assert.ok(ready,'Fixture startup failed: '+logs);
-  // A school-sized timetable for four weeks (so a lesson can be carried to next week), as on Windows: 18 classes, 48 invented teachers, the administrator teaching one of them,
+  // The program signs in as a teacher administrator, who also teaches one class: the server account is not one of the school's people.
+  const cookies=new Map();let csrf='';
+  const call=async(route,method='GET',body)=>{const headers={Cookie:[...cookies].map(([k,v])=>k+'='+v).join('; ')};if(method!=='GET')headers['X-CSRF-TOKEN']=csrf;if(body!==undefined)headers['Content-Type']='application/json';
+    const response=await fetch(office+'/api/'+route,{method,headers,body:body===undefined?undefined:JSON.stringify(body)});for(const c of response.headers.getSetCookie()){const p=c.split(';')[0],i=p.indexOf('=');cookies.set(p.slice(0,i),p.slice(i+1));}
+    const text=await response.text();assert.ok(response.ok,method+' '+route+' '+response.status+' '+text);return text?JSON.parse(text):null;};
+  csrf=(await call('session')).csrfToken;await call('login','POST',{username:'admin',password,rememberLogin:false});csrf=(await call('session')).csrfToken;
+  await call('admin/users','POST',{username:'head',name:'가상부장',department:'교무부',password,isAdmin:true,canBroadcast:true});
+  // A school-sized timetable for four weeks (so a lesson can be carried to next week), as on Windows: 18 classes, 48 invented teachers, the teacher administrator teaching one of them,
   // and three bundles of two classes each so the swap board shows bundle colours.
   const db=new DatabaseSync(path.join(data,'school.db'));const id=()=>randomUUID().replaceAll('-','');let rooms;
   const subjects=['국어','수학','영어','통합사회','통합과학','체육','음악 감상과 비평','미술 창작'];
   try{
-    const {Id:owner,Name:ownerName}=db.prepare("SELECT Id,Name FROM Users WHERE Username='admin'").get();
+    const {Id:owner,Name:ownerName}=db.prepare("SELECT Id,Name FROM Users WHERE Username='head'").get();
     rooms=Array.from({length:18},(_,c)=>({id:id(),name:`${Math.floor(c/6)+1}학년 ${c%6+1}반`,grade:Math.floor(c/6)+1}));
     const monday=new Date(Date.now()+9*3600000);monday.setUTCDate(monday.getUTCDate()-(monday.getUTCDay()+6)%7);
     const date=n=>new Date(monday.getTime()+n*86400000).toISOString().slice(0,10);
@@ -47,11 +54,6 @@ try{
     db.prepare('INSERT INTO TimetableBatches(Revision,Id,Owner,ClientId,Payload,Delivered) VALUES(1,?,?,?,?,1)').run(batch,owner,client,JSON.stringify({id:batch,revision:1,owner,clientId:client,kind:'base',year:monday.getUTCFullYear(),semester:2,start:date(0),end:date(27),date:null,fileName:'가상시간표.xlsx',publishedAt:Date.now(),withdrawn:false,cells}));
   }finally{db.close();}
   {
-    const cookies=new Map();let csrf='';
-    const call=async(route,method='GET',body)=>{const headers={Cookie:[...cookies].map(([k,v])=>k+'='+v).join('; ')};if(method!=='GET')headers['X-CSRF-TOKEN']=csrf;if(body!==undefined)headers['Content-Type']='application/json';
-      const response=await fetch(office+'/api/'+route,{method,headers,body:body===undefined?undefined:JSON.stringify(body)});for(const c of response.headers.getSetCookie()){const p=c.split(';')[0],i=p.indexOf('=');cookies.set(p.slice(0,i),p.slice(i+1));}
-      const text=await response.text();assert.ok(response.ok,method+' '+route+' '+response.status+' '+text);return text?JSON.parse(text):null;};
-    csrf=(await call('session')).csrfToken;await call('login','POST',{username:'admin',password,rememberLogin:false});csrf=(await call('session')).csrfToken;
     const lesson=(c,i)=>({classId:rooms[c].id,subject:subjects[((c+i*5)%48)%subjects.length]});
     for(const [name,members] of [['1학년 선택 A',[lesson(0,0),lesson(1,0)]],['1학년 선택 B',[lesson(2,3),lesson(3,3)]],['2학년 선택 A',[lesson(6,1),lesson(7,1)]]])
       await call('timetable/bundle-rules','POST',{id:id(),name,members});
