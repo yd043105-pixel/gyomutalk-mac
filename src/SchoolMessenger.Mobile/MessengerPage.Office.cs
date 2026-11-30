@@ -94,7 +94,7 @@ public sealed partial class MessengerPage
                 foreach(var row in rows.EnumerateArray())
                 {
                     var details=new VerticalStackLayout{Spacing=5};details.Add(Text(row.GetProperty("title").GetString()!,17,true));
-                    details.Add(Text((!reservations&&row.GetProperty("allDay").GetBoolean()?OfficeDay(row):OfficeDate(row,"start")+" → "+OfficeDate(row,"end"))+" · "+row.GetProperty("ownerName").GetString()+(reservations?"":" 등록"),12));
+                    details.Add(Text((reservations?DateTimeOffset.FromUnixTimeMilliseconds(row.GetProperty("start").GetInt64()).ToOffset(TimeSpan.FromHours(9)).ToString("M/d")+" "+SchoolDay.BookingText(row.TryGetProperty("grade",out var bookedGrade)&&bookedGrade.ValueKind==JsonValueKind.Number?bookedGrade.GetInt32():1,row.GetProperty("start").GetInt64(),row.GetProperty("end").GetInt64()):row.GetProperty("allDay").GetBoolean()?OfficeDay(row):OfficeDate(row,"start")+" → "+OfficeDate(row,"end"))+" · "+row.GetProperty("ownerName").GetString()+(reservations?"":" 등록"),12));
                     if(!reservations&&EventPeriods(row).Length>0){var lessons=Text(SchoolDay.PeriodText(EventPeriods(row))+" · 시간표에 표시",13,true);lessons.TextColor=Blue;details.Add(lessons);}
                     if(reservations)details.Add(Text(row.GetProperty("roomName").GetString()!,13));else details.Add(Text(row.GetProperty("description").GetString()!,14));
                     var canEdit=reservations?row.GetProperty("ownerId").GetString()==setup.GetProperty("userId").GetString()||setup.GetProperty("roomManager").GetBoolean():setup.GetProperty("calendarManager").GetBoolean()||row.GetProperty("ownerId").GetString()==setup.GetProperty("userId").GetString();

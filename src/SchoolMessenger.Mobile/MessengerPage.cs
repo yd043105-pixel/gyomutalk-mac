@@ -59,7 +59,7 @@ public sealed partial class MessengerPage : ContentPage
             {
                 var source=new MessengerApi(address,mode==1);await source.Restore();
                 if(!source.Remember){source.Dispose();return;}
-                api=source;source.Invalidated+=()=>{if(api==source)Invalidate();};await source.Refresh();
+                api=source;source.Invalidated+=()=>{if(api==source)Invalidate(source.Ended);};await source.Refresh();
                 if(source.Session.GetProperty("user").ValueKind!=JsonValueKind.Null)await Home();
             }));
             return;
@@ -94,7 +94,9 @@ public sealed partial class MessengerPage : ContentPage
     Button Action(string label,Func<Task> action,bool primary=false){var b=MakeAction(label,action,primary);body.Add(b);return b;}
     async Task Run(Func<Task> action){if(busy||resuming)return;busy=true;body.IsEnabled=false;EnableActions(false);feedback.Text="";try{await action();}catch(Exception e){feedback.Text=e is HttpRequestException?"학교 서버에 연결할 수 없습니다. 주소·인터넷·교내망/VPN을 확인하세요.":e.Message;}finally{busy=false;body.IsEnabled=!resuming;EnableActions(!resuming);}}
     bool Current(MessengerApi source,int version)=>api==source&&version==epoch&&!covered;
-    void Invalidate(){epoch++;MainThread.BeginInvokeOnMainThread(()=>{while(Navigation.NavigationStack.Count>1)Navigation.RemovePage(Navigation.NavigationStack.Last());Login();});}
+    void Invalidate(string? why=null){epoch++;MainThread.BeginInvokeOnMainThread(async()=>{while(Navigation.NavigationStack.Count>1)Navigation.RemovePage(Navigation.NavigationStack.Last());Login();
+        // Signed out by the server, not by the teacher: say why on the sign-in screen.
+        if(why is not null)await DisplayAlertAsync("로그인",MessengerApi.EndedText(why),"확인");});}
     public void Cover(){covered=true;StopDesktopPresence();epoch++;foreach(var p in Navigation.NavigationStack.OfType<ContentPage>())p.Content.IsVisible=false;}
     public async Task Resume(){var preserve=preserveComposerOnResume&&composer is not null&&Navigation.NavigationStack.Contains(composer)||timetableExternalPage is { } schedulePage&&Navigation.NavigationStack.Contains(schedulePage);covered=false;if(api is null){foreach(var p in Navigation.NavigationStack.OfType<ContentPage>())p.Content.IsVisible=true;return;}resuming=true;body.IsEnabled=false;EnableActions(false);try{await api.Refresh();if(api.Session.ValueKind!=JsonValueKind.Undefined&&api.Session.GetProperty("user").ValueKind!=JsonValueKind.Null){await StartDesktopPresence();if(!preserve){while(Navigation.NavigationStack.Count>1)await Navigation.PopAsync(false);await Home();}}}catch(Exception e){Invalidate();feedback.Text=e.Message;}finally{preserveComposerOnResume=false;resuming=false;body.IsEnabled=!busy;EnableActions(!busy);foreach(var p in Navigation.NavigationStack.OfType<ContentPage>())p.Content.IsVisible=true;}}
     static string Date(long value)=>DateTimeOffset.FromUnixTimeMilliseconds(value).ToOffset(TimeSpan.FromHours(9)).ToString("MM.dd HH:mm",System.Globalization.CultureInfo.InvariantCulture);

@@ -25,6 +25,9 @@ public sealed partial class MessengerPage
     static HashSet<string> MacList(string key)=>Preferences.Default.Get(key,"").Split(',',StringSplitOptions.RemoveEmptyEntries).ToHashSet();
     static void SaveMacList(string key,IEnumerable<string> items)=>Preferences.Default.Set(key,string.Join(',',items));
     HashSet<string> MacMutedRooms()=>MacList("mac-muted-"+MacUserKey);
+    // Rooms pinned to the top of the chat list on this Mac, the last pinned first (an ordered list, unlike the muted set).
+    List<string> MacPinnedRooms()=>Preferences.Default.Get("mac-pinned-"+MacUserKey,"").Split(',',StringSplitOptions.RemoveEmptyEntries).Distinct().ToList();
+    void SaveMacPinned(List<string> pinned)=>Preferences.Default.Set("mac-pinned-"+MacUserKey,string.Join(',',pinned));
     static bool Flag(JsonElement value,string name)=>value.TryGetProperty(name,out var flag)&&flag.ValueKind==JsonValueKind.True;
     static string RowId(JsonElement value)=>value.GetProperty("id").GetString()!;
     // Background work never interrupts the screen: a failure is tried again with the next event.

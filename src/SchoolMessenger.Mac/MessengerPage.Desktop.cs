@@ -54,6 +54,7 @@ public sealed partial class MessengerPage
         desktopHub=hub;WatchMacHub(hub,source);
         hub.On<JsonElement>("NewMessage",message=>MainThread.BeginInvokeOnMainThread(()=>{if(desktopOwner!=source)return;desktopStatus.Text="새 메시지가 도착했습니다";_=SynchronizeDesktopArchive(source);_=MacQuietly(()=>MacNotifyUnread(source,"message",null));}));
         hub.On<JsonElement>("MessageRecalled",id=>MainThread.BeginInvokeOnMainThread(()=>{if(desktopOwner==source&&desktopArchive?.Owner==source&&id.ValueKind==JsonValueKind.String)try{desktopArchive.Remove(id.GetString()!);}catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidOperationException){}}));
+        hub.On<string>("SessionEnded",reason=>MainThread.BeginInvokeOnMainThread(()=>{if(desktopOwner==source)source.End(reason);}));
         hub.On("TimetableAvailabilityChanged",()=>MainThread.InvokeOnMainThreadAsync(()=>desktopOwner==source?RefreshDesktopTimetable(source):Task.CompletedTask));
         hub.Reconnecting+=_=>{MainThread.BeginInvokeOnMainThread(()=>desktopStatus.Text="다시 연결 중");return Task.CompletedTask;};
         hub.Reconnected+=connection=>{MainThread.BeginInvokeOnMainThread(()=>{desktopStatus.Text="온라인";_=SynchronizeDesktopArchive(source);_=RefreshDesktopTimetable(source);});return Task.CompletedTask;};
@@ -253,7 +254,7 @@ public sealed partial class MessengerPage
         sort.Clicked+=(_,_)=>{onlineFirst=!onlineFirst;Show();};
         search.TextChanged+=(_,_)=>Show();Chips();Show();await Navigation.PushAsync(page);
     }
-    async Task MacCompose(string? recipient=null, string[]? selectedIds=null, bool pickFiles=false, string? draftId=null)
+    async Task MacCompose(string? recipient=null, string[]? selectedIds=null, bool pickFiles=false, string? draftId=null, string? subject=null)
     {
         var source=api!;var version=epoch;var people=await source.Get("api/users");if(!Current(source,version))return;
         var me=source.Session.GetProperty("user").GetProperty("id").GetString()!;
@@ -339,6 +340,12 @@ public sealed partial class MessengerPage
         var client=Guid.NewGuid().ToString("N");JsonObject? pending=null;var sent=false;
         var draft=draftId??Guid.NewGuid().ToString("N");
         var send=DesktopButton("보내기",null,true);send.AutomationId="mac-send";send.MinimumWidthRequest=112;send.HorizontalOptions=LayoutOptions.End;
+        if(subject is not null)title.Text=subject;
+        // Command-Return sends, as 보내기 does; the Mac menu bar lists it under 메시지 while this page is open.
+        var sendItem=new MenuFlyoutItem{Text="보내기"};sendItem.KeyboardAccelerators.Add(new KeyboardAccelerator{Modifiers=KeyboardAcceleratorModifiers.Cmd,Key="\r"});
+        sendItem.Clicked+=(_,_)=>{if(send.IsEnabled)send.SendClicked();};
+        var messageMenu=new MenuBarItem{Text="메시지"};messageMenu.Add(sendItem);page.MenuBarItems.Add(messageMenu);
+        ToolTipProperties.SetText(send,"보내기 · ⌘Return");
         var attach=DesktopButton("파일 첨부");var paste=DesktopButton("붙여넣기");paste.AutomationId="mac-compose-paste";ToolTipProperties.SetText(paste,"복사한 사진이나 파일을 첨부합니다");
         var attaching=false;
         Label FileLabel(string name,long size){var label=Text(name+" · "+FileSize(size),12);label.MaxLines=1;label.LineBreakMode=LineBreakMode.TailTruncation;return label;}
@@ -580,7 +587,7 @@ public sealed partial class MessengerPage
     partial void ConfigureDesktopDetail(ContentPage page,JsonElement value,MessengerApi source)
     {
         var scroll=page.Content;var stack=(VerticalStackLayout)((ScrollView)scroll).Content;stack.Padding=new Thickness(32,24);stack.Spacing=16;
-        var heading=(Label)stack.Children[0];heading.FontSize=25;heading.MaxLines=1;heading.LineBreakMode=LineBreakMode.TailTruncation;ToolTipProperties.SetText(heading,heading.Text);
+        var heading=(Label)stack.Children[0];heading.Text=SchoolMessenger.Shared.MessageText.Tidy(heading.Text);heading.FontSize=25;heading.MaxLines=1;heading.LineBreakMode=LineBreakMode.TailTruncation;ToolTipProperties.SetText(heading,heading.Text);
         if(stack.Children[1] is Label{FormattedText:{} formatted})foreach(var span in formatted.Spans)span.FontSize*=1.25;
         // Windows reader: sender avatar, name and time, the read count as an accent pill, then a hairline above the body.
         var message=value.GetProperty("message");var senderName=message.GetProperty("senderName").GetString()??"";
@@ -603,7 +610,7 @@ public sealed partial class MessengerPage
         }
         var grid=new Grid{RowDefinitions={new(GridLength.Star),new(GridLength.Auto)},BackgroundColor=Surface};grid.Add(scroll);
         var sender=message.GetProperty("senderId").GetString();
-        var reply=DesktopButton("답장",()=>MacCompose(sender),true);reply.Margin=new Thickness(24,12);reply.MinimumWidthRequest=100;reply.HorizontalOptions=LayoutOptions.End;
+        var reply=DesktopButton("답장",()=>MacCompose(sender,subject:SchoolMessenger.Shared.MessageText.ReplyTitle(Field(message,"title"))),true);reply.Margin=new Thickness(24,12);reply.MinimumWidthRequest=100;reply.HorizontalOptions=LayoutOptions.End;
         grid.Add(reply,0,1);grid.Add(Rule(),0,1);
         if(Field(value,"submissionRequestId") is{} requestId){var collect=DesktopButton("파일 제출 현황",()=>MacWork("submission-requests",requestId));collect.AutomationId="mac-open-submission";collect.Margin=new Thickness(24,12);collect.HorizontalOptions=LayoutOptions.Start;grid.Add(collect,0,1);}
         page.Content=grid;page.AutomationId="mac-message-reader";

@@ -19,7 +19,7 @@ public sealed partial class MessengerPage
         void Choices()
         {
             var oldFirst=first.SelectedIndex>=0&&first.SelectedIndex<periods.Length?periods[first.SelectedIndex].Number:0;var oldLast=last.SelectedIndex>=0&&last.SelectedIndex<periods.Length?periods[last.SelectedIndex].Number:0;
-            periods=SchoolDay.Lessons(Math.Clamp(grade.SelectedIndex+1,1,3),7);first.ItemsSource=last.ItemsSource=periods.Select(p=>p.Label).ToArray();
+            periods=SchoolDay.Lessons(Math.Clamp(grade.SelectedIndex+1,1,3),7);first.ItemsSource=last.ItemsSource=periods.Select(p=>p.Name).ToArray();
             first.SelectedIndex=Math.Max(0,Array.FindIndex(periods,p=>oldFirst>0?p.Number==oldFirst:p.Start==start.ToString("HH:mm")));
             last.SelectedIndex=Math.Max(first.SelectedIndex,Array.FindIndex(periods,p=>oldLast>0?p.Number==oldLast:p.End==end.ToString("HH:mm")));
         }

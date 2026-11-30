@@ -23,6 +23,18 @@ public sealed class MessengerApi : IDisposable
     public long AttachmentLimit{get;private set;}=AttachmentLimits.Message;
     public bool Remember{get;set;}
     public event Action? Invalidated;
+    // Why the server stopped taking this sign-in (X-Session-Ended), so the sign-in screen can say so; null after a logout.
+    public string? Ended { get; private set; }
+    public static string EndedText(string? reason)=>reason switch
+    {
+        "elsewhere"=>"다른 컴퓨터에서 같은 계정으로 로그인해 이 Mac의 로그인이 끝났습니다. 이 Mac에서 계속 쓰려면 다시 로그인하세요. 그러면 그 컴퓨터의 로그인이 끝납니다.",
+        "revoked"=>"‘다른 PC 접속’ 목록에서 이 Mac의 로그인을 끝냈습니다. 다시 로그인하세요.",
+        "changed"=>"비밀번호나 계정 권한이 바뀌어 다시 로그인해야 합니다.",
+        "inactive"=>"사용 중지된 계정입니다. 관리자에게 ‘다시 사용’을 요청하세요.",
+        _=>"로그인 기간이 끝났습니다. 다시 로그인하세요."
+    };
+    // Told over the realtime connection that another computer signed in: stop here at once.
+    public void End(string reason){Ended=reason;DeleteShares(ShareFolder());SecureStorage.Default.Remove(key);Session=default;Invalidated?.Invoke();}
     string csrf="";
     public MessengerApi(string address,bool office)
     {
@@ -96,7 +108,7 @@ public sealed class MessengerApi : IDisposable
         var previouslyAuthenticated=Session.ValueKind==JsonValueKind.Object&&Session.GetProperty("user").ValueKind!=JsonValueKind.Null;
         Session=await Get("api/session");csrf=Session.GetProperty("csrfToken").GetString()!;
         AttachmentLimit=Session.TryGetProperty("attachmentLimitBytes",out var limit)&&limit.TryGetInt64(out var bytes)&&bytes is >=AttachmentLimits.Message and <=AttachmentLimits.Maximum?bytes:AttachmentLimits.Message;
-        if(Session.GetProperty("user").ValueKind==JsonValueKind.Null){DeleteShares(previousShares);SecureStorage.Default.Remove(key);if(previouslyAuthenticated)Invalidated?.Invoke();}
+        if(Session.GetProperty("user").ValueKind==JsonValueKind.Null){DeleteShares(previousShares);SecureStorage.Default.Remove(key);if(previouslyAuthenticated){Ended??="expired";Invalidated?.Invoke();}}
         else if(Session.GetProperty("user").TryGetProperty("activationRequired",out var initial)&&initial.GetBoolean())SecureStorage.Default.Remove(key);
         else if(Session.GetProperty("user").TryGetProperty("passwordChangeRequired",out var change)&&change.GetBoolean())SecureStorage.Default.Remove(key);
         else await Persist();
@@ -124,7 +136,7 @@ public sealed class MessengerApi : IDisposable
     public async Task Login(string username,string password,bool remember)
     {Remember=remember;await Refresh();await Send("api/login",new MobileLogin(username,password,remember));await Refresh();}
     public async Task Logout()
-    {var folder=ShareFolder();try{await Send("api/logout");}finally{DeleteShares(folder);SecureStorage.Default.Remove(key);foreach(Cookie c in cookies.GetCookies(Address))c.Expired=true;Session=default;Invalidated?.Invoke();}}
+    {var folder=ShareFolder();try{await Send("api/logout");}finally{DeleteShares(folder);SecureStorage.Default.Remove(key);foreach(Cookie c in cookies.GetCookies(Address))c.Expired=true;Session=default;Ended=null;Invalidated?.Invoke();}}
     public async Task<JsonElement> Upload(FileResult file,bool external,string kind="notice",bool submission=false)
     {
         using var content=new MultipartFormDataContent();if(!Office)content.Add(new StringContent(Guid.NewGuid().ToString("N")),"clientId");
@@ -211,8 +223,9 @@ public sealed class MessengerApi : IDisposable
     static void DeleteShares(string folder){if(!Directory.Exists(folder))return;foreach(var file in Directory.EnumerateFiles(folder))try{File.Delete(file);}catch(IOException){}}
     async Task Check(HttpResponseMessage response)
     {
-        if(response.IsSuccessStatusCode)return;if(response.StatusCode==HttpStatusCode.Unauthorized){DeleteShares(ShareFolder());SecureStorage.Default.Remove(key);Session=default;Invalidated?.Invoke();}
-        string message=(int)response.StatusCode switch{401=>"로그인이 만료되었습니다. 다시 로그인하세요.",403=>"승인된 계정과 담당 학급 권한을 확인하세요.",429=>"요청이 많습니다. 잠시 후 다시 시도하세요.",_=>"서버 연결·학교 접속 권한을 확인하세요."};
+        if(response.Headers.TryGetValues("X-Session-Ended",out var ended))Ended=ended.FirstOrDefault();
+        if(response.IsSuccessStatusCode)return;if(response.StatusCode==HttpStatusCode.Unauthorized){Ended??="expired";DeleteShares(ShareFolder());SecureStorage.Default.Remove(key);Session=default;Invalidated?.Invoke();}
+        string message=(int)response.StatusCode switch{401=>EndedText(Ended),403=>"승인된 계정과 담당 학급 권한을 확인하세요.",429=>"요청이 많습니다. 잠시 후 다시 시도하세요.",_=>"서버 연결·학교 접속 권한을 확인하세요."};
         try{var data=await response.Content.ReadFromJsonAsync(MobileJson.Default.JsonElement);if(data.TryGetProperty("error",out var error))message=error.GetString()??message;}catch(JsonException){}
         throw new MessengerApiRefusal((int)response.StatusCode,message);
     }

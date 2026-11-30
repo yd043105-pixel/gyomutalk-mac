@@ -88,7 +88,7 @@ public sealed partial class MessengerPage
         var membersLabel=Text("",11);membersLabel.TextColor=Muted;membersLabel.MaxLines=1;membersLabel.LineBreakMode=LineBreakMode.TailTruncation;titles.Add(roomTitle);titles.Add(membersLabel);head.Add(titles);
         var tools=new HorizontalStackLayout{Spacing=2,VerticalOptions=LayoutOptions.Center};head.Add(tools,1);
         Button Tool(string label,string id){var b=DesktopButton(label);SubtleButton(b);b.AutomationId=id;tools.Add(b);return b;}
-        var mute=Tool("알림 끄기","mac-chat-mute");var rename=Tool("이름 바꾸기","mac-chat-rename");var leave=Tool("나가기","mac-chat-leave");leave.TextColor=Danger;
+        var pin=Tool("위에 고정","mac-chat-pin");var mute=Tool("알림 끄기","mac-chat-mute");var rename=Tool("이름 바꾸기","mac-chat-rename");var leave=Tool("나가기","mac-chat-leave");leave.TextColor=Danger;
         pane.Add(head);var headRule=Rule();headRule.VerticalOptions=LayoutOptions.End;pane.Add(headRule);
         var lines=new VerticalStackLayout{Spacing=10,Padding=new Thickness(24,12)};var scroll=new ScrollView{Content=lines};pane.Add(scroll,0,1);
         var feedbackLine=Text("",12);feedbackLine.TextColor=Muted;feedbackLine.IsVisible=false;
@@ -164,13 +164,14 @@ public sealed partial class MessengerPage
         void Freeze(bool frozen){input.IsReadOnly=frozen;attach.IsEnabled=paste.IsEnabled=!frozen;roomList.IsEnabled=!frozen;}
         void ShowRooms()
         {
-            roomList.Clear();var muted=MacMutedRooms();
-            foreach(var room in rooms)
+            roomList.Clear();var muted=MacMutedRooms();var pinned=MacPinnedRooms();
+            // Pinned rooms first, the last pinned on top; the rest keep the server's order.
+            foreach(var room in rooms.OrderBy(r=>pinned.IndexOf(RowId(r)) is var at and >= 0?at:int.MaxValue))
             {
                 var id=RowId(room);var display=ChatDisplay(room,me);var unreadCount=room.GetProperty("unread").GetInt32();var selected=id==current;
                 var line=new Grid{ColumnDefinitions={new(GridLength.Auto),new(GridLength.Star),new(GridLength.Auto)},RowDefinitions={new(GridLength.Auto),new(GridLength.Auto)},ColumnSpacing=10,RowSpacing=3};
                 var face=ChatFace(room,me,display);line.Add(face);Grid.SetRowSpan(face,2);
-                var name=Text(display+(muted.Contains(id)?"  🔕":""),13,true);name.MaxLines=1;name.LineBreakMode=LineBreakMode.TailTruncation;name.TextColor=selected?Blue:Navy;line.Add(name,1);
+                var name=Text((pinned.Contains(id)?"📌 ":"")+display+(muted.Contains(id)?"  🔕":""),13,true);name.MaxLines=1;name.LineBreakMode=LineBreakMode.TailTruncation;name.TextColor=selected?Blue:Navy;line.Add(name,1);
                 var when=Text(ChatWhen(MacLastAt(room)),11);when.TextColor=Faint;line.Add(when,2);
                 var preview=Text(Field(room,"preview")??"",12);preview.TextColor=Muted;preview.MaxLines=1;preview.LineBreakMode=LineBreakMode.TailTruncation;line.Add(preview,1,1);
                 if(unreadCount>0)
@@ -193,7 +194,7 @@ public sealed partial class MessengerPage
             if(Room() is not{} room){roomTitle.Text="대화방을 선택하세요";membersLabel.Text="";tools.IsVisible=false;return;}
             tools.IsVisible=true;roomTitle.Text=ChatDisplay(room,me);ToolTipProperties.SetText(roomTitle,roomTitle.Text);
             membersLabel.Text=string.Join(", ",room.GetProperty("members").EnumerateArray().Select(p=>Field(p,"name")));
-            mute.Text=MacMutedRooms().Contains(RowId(room))?"알림 켜기":"알림 끄기";leave.Text=Flag(room,"direct")?"목록에서 지우기":"나가기";
+            pin.Text=MacPinnedRooms().Contains(RowId(room))?"고정 해제":"위에 고정";mute.Text=MacMutedRooms().Contains(RowId(room))?"알림 켜기":"알림 끄기";leave.Text=Flag(room,"direct")?"목록에서 지우기":"나가기";
         }
         View Bubble(JsonElement entry)
         {
@@ -318,6 +319,11 @@ public sealed partial class MessengerPage
                 select=Field(made,"id");current=null;await Reload();
             },DesktopPanel(name,8));
         });
+        pin.Clicked+=async(_,_)=>await Run(()=>
+        {
+            if(current is null)return Task.CompletedTask;var pinned=MacPinnedRooms();var was=pinned.Remove(current);if(!was)pinned.Insert(0,current);SaveMacPinned(pinned);
+            ShowRooms();ShowHead();return Task.CompletedTask;
+        });
         mute.Clicked+=async(_,_)=>await Run(async()=>
         {
             if(current is null)return;var muted=MacMutedRooms();if(!muted.Add(current))muted.Remove(current);SaveMacList("mac-muted-"+me,muted);
@@ -337,7 +343,7 @@ public sealed partial class MessengerPage
             if(!await DisplayAlertAsync("채팅",warning,direct?"목록에서 지우기":"대화방 나가기","취소"))return;
             var id=RowId(room);await source.Send($"api/chats/{id}/leave");
             if(!direct&&desktopArchive?.Owner==source)desktopArchive.DropRoom(id);
-            var muted=MacMutedRooms();muted.Remove(id);SaveMacList("mac-muted-"+me,muted);
+            var muted=MacMutedRooms();muted.Remove(id);SaveMacList("mac-muted-"+me,muted);var pinnedRooms=MacPinnedRooms();if(pinnedRooms.Remove(id))SaveMacPinned(pinnedRooms);
             macChatPending.Remove(id);DiscardFiles();current=null;await Reload();
         });
         macChatChanged=async id=>{if(!busySending&&Current(source,version)){if(id==current)await Messages(false);await Reload(false);}};
