@@ -127,24 +127,13 @@ public sealed partial class MessengerPage : ContentPage
         // Once the sender's and every recipient's PC saved the message, the server keeps only its title and receipts.
         var purged=message.TryGetProperty("purged",out var gone)&&gone.ValueKind==JsonValueKind.True;
         var page=Detail(message.GetProperty("title").GetString()!,purged?PurgedBody:message.GetProperty("body").GetString()!,value.GetProperty("attachments"),source);
-        if(!purged&&message.TryGetProperty("format",out var raw)&&raw.ValueKind==JsonValueKind.Object)
+        if(!purged)
         {
-            var format=raw.Deserialize(MobileJson.Default.MessageFormat);
-            var body=message.GetProperty("body").GetString()!;
-            if(SchoolMessenger.Contracts.MessageFormatRules.Valid(format,body)&&format is not null)
-            {
-                var content=(VerticalStackLayout)((ScrollView)page.Content).Content;
-                var label=(Label)content.Children[1];var styled=new FormattedString();
-                foreach(var run in format.Runs)
-                {
-                    var span=new Span{Text=run.Text,FontSize=run.Size*96/72,FontAttributes=(run.Bold?FontAttributes.Bold:FontAttributes.None)|(run.Italic?FontAttributes.Italic:FontAttributes.None),TextDecorations=(run.Underline?TextDecorations.Underline:TextDecorations.None)|(run.Strike?TextDecorations.Strikethrough:TextDecorations.None)};
-                    // Windows fonts are not bundled; mobile uses its readable system font.
-                    if(run.Color is not null)span.TextColor=Color.FromArgb(run.Color);
-                    if(run.Highlight is not null)span.BackgroundColor=Color.FromArgb(run.Highlight);
-                    styled.Spans.Add(span);
-                }
-                label.FormattedText=styled;
-            }
+            // Windows fonts are not bundled; the Mac uses its readable system font. Addresses are links, pictures show in place.
+            var format=message.TryGetProperty("format",out var raw)&&raw.ValueKind==JsonValueKind.Object?raw.Deserialize(MobileJson.Default.MessageFormat):null;
+            var carried=value.GetProperty("attachments").EnumerateArray().Select(a=>a.GetProperty("id").GetString()!).ToHashSet();
+            var content=(VerticalStackLayout)((ScrollView)page.Content).Content;
+            content.Children[1]=MacBody(message.GetProperty("body").GetString()!,format,source,carried);
         }
         var userId=source.Session.GetProperty("user").GetProperty("id").GetString();
         ConfigureDesktopDetail(page,value,source);

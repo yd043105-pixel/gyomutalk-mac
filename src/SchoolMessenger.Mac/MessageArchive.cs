@@ -147,7 +147,18 @@ public sealed class MessageArchive
     static readonly long SuggestionsFrom=new DateTimeOffset(2026,11,4,0,0,0,TimeSpan.FromHours(9)).ToUnixTimeMilliseconds();
     JsonObject? suggestions;
     string SuggestionsPath=>Path.Combine(directory,"suggestions.book");
-    JsonObject Book()=>suggestions??=ReadSealed(SuggestionsPath) is{ValueKind:JsonValueKind.Object} kept?(JsonObject)JsonNode.Parse(kept.GetRawText())!:new JsonObject();
+    JsonObject Book()
+    {
+        if(suggestions is not null)return suggestions;
+        suggestions=ReadSealed(SuggestionsPath) is{ValueKind:JsonValueKind.Object} kept?(JsonObject)JsonNode.Parse(kept.GetRawText())!:new JsonObject();
+        // Suggestions saved before only requests with a deadline were suggested are sorted out once, on first use.
+        // The message stays in the book, emptied, so it is not looked through again.
+        static bool Still(JsonNode? s)=>SchoolMessenger.Desktop.TaskCandidates.StillSuggested(s?["dueDate"]?.GetValueKind()==JsonValueKind.String?(string?)s["dueDate"]:null,(s?["evidence"]?.GetValueKind()==JsonValueKind.String?(string?)s["evidence"]:null)??"");
+        var stale=suggestions.Where(p=>p.Value is JsonArray rows&&rows.Any(s=>!Still(s))).Select(p=>p.Key).ToArray();
+        foreach(var message in stale)suggestions[message]=new JsonArray(((JsonArray)suggestions[message]!).Where(Still).Select(s=>s?.DeepClone()).ToArray());
+        if(stale.Length!=0)try{WriteSealed(SuggestionsPath,suggestions.ToJsonString());}catch(Exception error)when(error is IOException or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException){}
+        return suggestions;
+    }
     // Decided suggestions stay as an empty entry so the same message is not suggested twice.
     void Suggest(JsonElement detail)
     {
@@ -187,7 +198,36 @@ public sealed class MessageArchive
         // A suggestion that cannot be worked out never stops the copy from being kept.
         try{Suggest(detail);}catch(Exception error)when(error is KeyNotFoundException or InvalidOperationException or JsonException or IOException or System.Text.RegularExpressions.RegexMatchTimeoutException){}
     }
-    public void Remove(string id){recalled.Add(id);File.Delete(FilePath(id));if(Book().Remove(id))WriteSealed(SuggestionsPath,Book().ToJsonString());}
+    public void Remove(string id){foreach(var image in Pictures(id))File.Delete(Named("picture",image));recalled.Add(id);File.Delete(FilePath(id));if(Book().Remove(id))WriteSealed(SuggestionsPath,Book().ToJsonString());}
+    string[] Pictures(string id)
+    {
+        try
+        {
+            if(Load(id) is not{} copy||!copy.GetProperty("message").TryGetProperty("format",out var format)||format.ValueKind!=JsonValueKind.Object)return [];
+            return format.GetProperty("runs").EnumerateArray().Select(r=>r.TryGetProperty("image",out var image)&&image.ValueKind==JsonValueKind.String?image.GetString():null).OfType<string>().Where(i=>Guid.TryParseExact(i,"N",out _)).ToArray();
+        }
+        catch(Exception error)when(error is KeyNotFoundException or InvalidOperationException){return [];}
+    }
+    // A picture in a message or chat, sealed like the message, so it still shows after the server deletes it (30 days).
+    // Pictures over 20MB are not kept; they are opened from the attachment.
+    public const long PictureLimit=20*1024*1024;
+    public async Task<byte[]?> Picture(string id)
+    {
+        var path=Named("picture",id);
+        if(File.Exists(path)&&Unseal(await File.ReadAllBytesAsync(path)) is{} kept)return kept;
+        var download=api.TemporaryPath(id,"picture.download");
+        try
+        {
+            await api.SaveFile(id,download);
+            if(new FileInfo(download).Length>PictureLimit)return null;
+            var bytes=await File.ReadAllBytesAsync(download);
+            Directory.CreateDirectory(directory);var temporary=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try{await File.WriteAllBytesAsync(temporary,Seal(bytes));File.Move(temporary,path,true);}
+            finally{if(File.Exists(temporary))File.Delete(temporary);}
+            return bytes;
+        }
+        finally{if(File.Exists(download))File.Delete(download);}
+    }
     public JsonElement? Load(string id)
     {
         var path=FilePath(id);if(!File.Exists(path))return null;
@@ -236,7 +276,7 @@ public sealed class MessageArchive
                 foreach(var entry in changes.GetProperty("events").EnumerateArray())
                     switch(entry.GetProperty("kind").GetString())
                     {
-                        case "MessageRecalled":Remove(entry.GetProperty("resourceId").GetString()!);break;
+                        case "MessageRecalled" or "MessageDeleted":Remove(entry.GetProperty("resourceId").GetString()!);break;
                         case "NewMessage" or "SentMessage":await Keep(entry.GetProperty("resourceId").GetString()!);break;
                     }
                 cursor=changes.GetProperty("cursor").GetInt64();

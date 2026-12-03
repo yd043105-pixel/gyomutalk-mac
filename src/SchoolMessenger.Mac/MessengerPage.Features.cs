@@ -175,6 +175,7 @@ public sealed partial class MessengerPage
             else if(target=="survey"&&MacFeature("survey")){SelectRail("survey");await MacSurveys();}
             else if(target=="timetable"&&desktopMenu["timetable"].IsVisible)await Timetable(room);
             else if(target=="swaps"&&desktopMenu["timetable"].IsVisible){var setup=await source.Get("api/timetable/setup");await MacSwapQueue(source,setup,setup.GetProperty("canManage").GetBoolean());}
+            else if(target=="read"&&room is not null){homeTab="notices";view="sent";offset=0;await Home();await OfficeDetail(room);}
             else{homeTab="notices";view="unread";offset=0;await Home();}
         });
     }

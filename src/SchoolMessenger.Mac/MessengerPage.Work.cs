@@ -25,13 +25,16 @@ public sealed partial class MessengerPage
     async Task MacWork(string mode="todos",string? select=null,int pageIndex=0)
     {
         var source=api!;var version=epoch;var rows=await source.Get("api/"+mode+"?offset="+pageIndex*100);if(!Current(source,version))return;
-        // Suggestions come from this Mac's copies of the messages; they sit after the tasks in progress, as on Windows.
+        // Suggestions come from this Mac's copies of the messages. As on Windows, they sit among the tasks in progress by D-Day,
+        // nearest first (a task before a suggestion on the same day), undated tasks after them and finished ones below.
         if(mode=="todos"&&pageIndex==0&&desktopArchive?.Owner==source)
         {
             JsonElement[] suggested;try{suggested=desktopArchive.AllSuggestions();}catch(Exception e)when(e is IOException or JsonException or InvalidOperationException){suggested=[];}
             var all=rows.EnumerateArray().ToArray();
-            var ideas=suggested.Select(x=>new JsonObject{["id"]=Field(x,"id"),["title"]=Field(x,"title"),["dueDate"]=Field(x,"dueDate"),["dueTime"]=Field(x,"dueTime"),["status"]="suggested",["revision"]=0,["sourceId"]=Field(x,"messageId"),["evidence"]=Field(x,"evidence")}.ToJsonString());
-            var text="["+string.Join(",",all.TakeWhile(r=>Field(r,"status")=="open").Select(r=>r.GetRawText()).Concat(ideas).Concat(all.SkipWhile(r=>Field(r,"status")=="open").Select(r=>r.GetRawText())))+"]";
+            var ideas=suggested.Select(x=>(Row:new JsonObject{["id"]=Field(x,"id"),["title"]=Field(x,"title"),["dueDate"]=Field(x,"dueDate"),["dueTime"]=Field(x,"dueTime"),["status"]="suggested",["revision"]=0,["sourceId"]=Field(x,"messageId"),["evidence"]=Field(x,"evidence")}.ToJsonString(),Due:Field(x,"dueDate"),At:TodoTime(x)));
+            var ordered=all.TakeWhile(r=>Field(r,"status")=="open").Select(r=>(Row:r.GetRawText(),Due:Field(r,"dueDate"),At:TodoTime(r))).Concat(ideas)
+                .OrderBy(r=>string.IsNullOrEmpty(r.Due)).ThenBy(r=>r.Due,StringComparer.Ordinal).ThenBy(r=>r.At is null).ThenBy(r=>r.At,StringComparer.Ordinal).Select(r=>r.Row);
+            var text="["+string.Join(",",ordered.Concat(all.SkipWhile(r=>Field(r,"status")=="open").Select(r=>r.GetRawText())))+"]";
             using var document=JsonDocument.Parse(text);rows=document.RootElement.Clone();
         }
         desktopReader=null;macSubmissionTargets=null;

@@ -62,6 +62,9 @@ internal static class MacRuntimeChecks
         yield return view;IEnumerable<View> children=view switch{ScrollView s when s.Content is not null=>[s.Content],Border b when b.Content is not null=>[b.Content],Microsoft.Maui.Controls.Layout l=>l.Children.OfType<View>(),ContentView c when c.Content is not null=>[c.Content],_=>[]};
         foreach(var child in children)foreach(var descendant in Views(child))yield return descendant;
     }
+    // A label whose addresses are links holds its words in spans.
+    static string? Words(Label label)=>label.FormattedText is{} formatted?string.Concat(formatted.Spans.Select(s=>s.Text)):label.Text;
+    static double Size(Label label)=>label.FormattedText is{} formatted?formatted.Spans.Min(s=>s.FontSize):label.FontSize;
     static void Check(bool value,string description){if(!value)throw new InvalidOperationException(description);passed.Add(description);Console.WriteLine("MAC_PROGRESS:"+description);}
     static StringContent Json(JsonObject value)=>new(value.ToJsonString(),Encoding.UTF8,"application/json");
     static X509Certificate2 SelfIssued()
@@ -269,14 +272,14 @@ internal static class MacRuntimeChecks
             var rows=await Page.MacVerifyApi.Get("api/messages?box=sent&offset=0");var sent=rows.EnumerateArray().Single(r=>!previousIds.Contains(r.GetProperty("id").GetString()));
             Check(sent.GetProperty("recipientCount").GetInt32()==1,"Native composer sends through authenticated server with one selected recipient");
             await Page.MacVerifyDetail(sent.GetProperty("id").GetString()!);
-            Check(Page.MacVerifyReader?.Content is Grid details&&details.RowDefinitions.Count==2&&details.Children.OfType<Button>().Any(b=>b.Text=="답장"),"Reply remains in fixed footer outside the message scroll area");
+            Check(Page.MacVerifyReader?.Content is Grid details&&details.RowDefinitions.Count==2&&details.Children.OfType<HorizontalStackLayout>().Any(f=>Microsoft.Maui.Controls.Grid.GetRow(f)==1&&f.Children.OfType<Button>().Any(b=>b.Text=="답장")&&f.Children.OfType<Button>().Any(b=>b.AutomationId=="mac-message-delete")),"Reply and delete remain in fixed footer outside the message scroll area");
             await Capture("mac-message-detail.png");
             var sentId=sent.GetProperty("id").GetString()!;var archive=await Page.MacVerifyArchive();
             Check(archive.Load(sentId)?.GetProperty("message").GetProperty("title").GetString()=="Mac 네이티브 전송 검증","The sent title is available from the Mac copy after server cleanup");
             var dropped=await Page.MacVerifyApi.Get("api/messages/"+sentId+"?peek=true");
             Check(MessageArchive.Purged(dropped)&&dropped.GetProperty("message").GetProperty("body").GetString()=="","Server drops the body once this Mac confirmed its sealed copy");
             await Page.MacVerifyDetail(sentId);await Wait(()=>Page.MacVerifyReady);
-            Check(Views(Page.MacVerifyReader!).OfType<Label>().Any(l=>l.Text=="가상 학교 데이터로 Mac 메시지 작성과 수신 연결을 검사합니다."),"Mac reader shows the body from its own copy after the server dropped it");
+            Check(Views(Page.MacVerifyReader!).OfType<Label>().Any(l=>Words(l)=="가상 학교 데이터로 Mac 메시지 작성과 수신 연결을 검사합니다."&&Size(l)==20),"Mac reader shows the body from its own copy after the server dropped it");
             Check(Views(Page.MacVerifyReader!).OfType<Label>().Any(l=>l.Text=="Mac 네이티브 전송 검증"),"Mac reader shows the title from its own copy after the server dropped it");
             archive.Verify(archive.Merge(dropped));Check(true,"Mac message copy is sealed on disk, restores a dropped body and is not saved again after recall");
             // File collection and to-dos use invented staff on the isolated loopback server only.
@@ -325,7 +328,7 @@ internal static class MacRuntimeChecks
             var chatView=Views(Page.MacVerifyContent!).ToArray();var chatInput=chatView.OfType<Entry>().Single(e=>e.AutomationId=="mac-chat-input");
             chatInput.Text="내일 조회 때 체험학습 안내문을 같이 나눠 주세요.";
             ((IButtonController)chatView.OfType<Button>().Single(b=>b.AutomationId=="mac-chat-send")).SendClicked();
-            await Wait(()=>string.IsNullOrEmpty(chatInput.Text)&&!chatInput.IsReadOnly&&Views(Page.MacVerifyContent!).OfType<Label>().Any(l=>l.Text=="내일 조회 때 체험학습 안내문을 같이 나눠 주세요."));
+            await Wait(()=>string.IsNullOrEmpty(chatInput.Text)&&!chatInput.IsReadOnly&&Views(Page.MacVerifyContent!).OfType<Label>().Any(l=>Words(l)=="내일 조회 때 체험학습 안내문을 같이 나눠 주세요."&&Size(l)==18.75));
             Check(!chatInput.IsReadOnly&&chatInput.IsEnabled,"Mac chat sends a line and keeps the box ready for the next one");
             var rooms=(await admin.Get("api/chats")).EnumerateArray().ToArray();var roomId=rooms.First(r=>r.GetProperty("members").EnumerateArray().Any(m=>m.GetProperty("id").GetString()==sample)).GetProperty("id").GetString()!;
             Check((await Page.MacVerifyArchive()).ChatEntries(roomId).Any(e=>e.GetProperty("body").GetString()!.Contains("체험학습 안내문")),"Mac keeps its own sealed copy of the chat room");

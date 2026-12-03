@@ -200,10 +200,12 @@ public sealed partial class MessengerPage
         {
             var mine=Field(entry,"senderId")==me;var at=DateTimeOffset.FromUnixTimeMilliseconds(entry.GetProperty("createdAt").GetInt64()).ToLocalTime();
             var heading=Text((mine?"나":Field(entry,"senderName"))+" · "+at.ToString(at.Date==DateTime.Today?"HH:mm":"M.d HH:mm",CultureInfo.InvariantCulture),11);heading.TextColor=Faint;
-            var content=new VerticalStackLayout{Spacing=6};var words=Text(Field(entry,"body")??"",15);words.TextColor=mine?Colors.White:Navy;content.Add(words);
+            var content=new VerticalStackLayout{Spacing=6};var words=LinkedLabel(Field(entry,"body")??"",15,mine?Colors.White:Navy,mine?Colors.White:Blue);content.Add(words);
             foreach(var file in entry.GetProperty("attachments").EnumerateArray())
             {
                 var fileId=RowId(file);var fileName=Field(file,"name")??"";var expired=Flag(file,"expired");
+                // A picture shows in the line; the button under it still saves the file.
+                if(IsPicture(fileName)&&file.TryGetProperty("size",out var bytes)&&bytes.GetInt64()<=MessageArchive.PictureLimit)content.Add(MacPictureView(source,fileId,300));
                 var get=DesktopButton(fileName+(expired?" · 기간 만료":" · 받기"),()=>MacReceive(source,fileId,fileName));MacFileMenu(get,elsewhere=>MacReceive(source,fileId,fileName,elsewhere));get.FontSize=12;get.MinimumHeightRequest=28;get.Padding=new Thickness(10,2);get.IsEnabled=!expired;get.HorizontalOptions=LayoutOptions.Start;
                 content.Add(get);
             }

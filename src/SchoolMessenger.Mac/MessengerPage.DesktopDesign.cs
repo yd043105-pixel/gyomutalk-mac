@@ -205,7 +205,10 @@ public sealed partial class MessengerPage
         }
         header.Add(tabs);root.Add(header);var headerRule=Rule();headerRule.VerticalOptions=LayoutOptions.End;root.Add(headerRule);
         var panes=new Grid{ColumnDefinitions={new(new GridLength(320)),new(GridLength.Star)},ColumnSpacing=1,BackgroundColor=Line};root.Add(panes,0,1);
-        panes.SizeChanged+=(_,_)=>{if(panes.ColumnDefinitions.Count==0)return;var width=panes.Width<820?270:320;if(panes.ColumnDefinitions[0].Width.Value!=width)panes.ColumnDefinitions[0].Width=new GridLength(width);};
+        // As on Windows the border between list and message can be dragged: the list keeps 250 and the message 340 at least,
+        // and this Mac remembers the width for next time.
+        double ListWidth(double wanted)=>Math.Max(250,panes.Width>590?Math.Min(wanted,panes.Width-340):wanted);
+        panes.SizeChanged+=(_,_)=>{if(panes.ColumnDefinitions.Count==0)return;var width=ListWidth(Preferences.Default.Get("mailbox-list-width",320.0));if(panes.ColumnDefinitions[0].Width.Value!=width)panes.ColumnDefinitions[0].Width=new GridLength(width);};
         var list=new Grid{BackgroundColor=Surface,Padding=new Thickness(14,14,14,8),RowSpacing=10,RowDefinitions={new(GridLength.Auto),new(GridLength.Star),new(GridLength.Auto)}};
         list.Add(SearchField(search));
         var messages=new VerticalStackLayout{Spacing=2};var choices=new List<(Border Row,string Id)>();desktopReader=new ContentView{BackgroundColor=Surface};
@@ -240,6 +243,8 @@ public sealed partial class MessengerPage
             line.Add(stack,1);
             var border=new Border{Content=line,Padding=new Thickness(10,10),BackgroundColor=Colors.Transparent,StrokeThickness=0,StrokeShape=new RoundRectangle{CornerRadius=Radius}};
             var tap=new TapGestureRecognizer();tap.Tapped+=async(_,_)=>await Run(()=>OpenMessage(id,subject,fresh));border.GestureRecognizers.Add(tap);
+            // Right-click deletes without opening, so an unread message stays unread for its sender.
+            var rowMenu=new MenuFlyout();var deleteRow=new MenuFlyoutItem{Text="삭제"};deleteRow.Clicked+=async(_,_)=>await Run(()=>MacDelete(source,id));rowMenu.Add(deleteRow);FlyoutBase.SetContextFlyout(border,rowMenu);
             messages.Add(border);choices.Add((border,id));opens.Add(()=>OpenMessage(id,subject,fresh));
         }
         if(found.Count==0)
@@ -254,6 +259,16 @@ public sealed partial class MessengerPage
         else
         {
             list.Add(new ScrollView{Content=messages},0,1);panes.Add(list);
+            var handle=new ContentView{WidthRequest=8,BackgroundColor=Color.FromRgba(0,0,0,0.01),HorizontalOptions=LayoutOptions.End,ZIndex=1};handle.AutomationId="mac-mailbox-split";
+            ToolTipProperties.SetText(handle,"끌어서 목록 너비 조절");
+            var drag=new PanGestureRecognizer();var start=0.0;
+            drag.PanUpdated+=(_,e)=>
+            {
+                if(e.StatusType==GestureStatus.Started)start=panes.ColumnDefinitions[0].Width.Value;
+                else if(e.StatusType==GestureStatus.Running)panes.ColumnDefinitions[0].Width=new GridLength(ListWidth(start+e.TotalX));
+                else if(e.StatusType==GestureStatus.Completed)Preferences.Default.Set("mailbox-list-width",panes.ColumnDefinitions[0].Width.Value);
+            };
+            handle.GestureRecognizers.Add(drag);panes.Add(handle);
         }
         var more=DesktopButton(rows.GetArrayLength()==100?"이전 메시지 더 보기":"새로고침",async()=>{if(rows.GetArrayLength()==100)offset+=100;await DesktopMailbox(search.Text??"");});SubtleButton(more);list.Add(more,0,2);MacShowPane("mail",root);
         _=MacQuietly(()=>MacCountUnread(source));

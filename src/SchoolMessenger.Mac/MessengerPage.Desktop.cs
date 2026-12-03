@@ -53,6 +53,9 @@ public sealed partial class MessengerPage
         }).WithAutomaticReconnect().Build();
         desktopHub=hub;WatchMacHub(hub,source);
         hub.On<JsonElement>("NewMessage",message=>MainThread.BeginInvokeOnMainThread(()=>{if(desktopOwner!=source)return;desktopStatus.Text="새 메시지가 도착했습니다";_=SynchronizeDesktopArchive(source);_=MacQuietly(()=>MacNotifyUnread(source,"message",null));}));
+        // Deleted on another of this teacher's computers, or someone read what this teacher sent.
+        hub.On<JsonElement>("MessageDeleted",id=>MainThread.BeginInvokeOnMainThread(()=>{if(desktopOwner==source&&desktopArchive?.Owner==source&&id.ValueKind==JsonValueKind.String)try{desktopArchive.Remove(id.GetString()!);}catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidOperationException){}}));
+        hub.On<JsonElement>("MessageRead",resource=>MainThread.BeginInvokeOnMainThread(()=>{if(desktopOwner==source&&resource.ValueKind==JsonValueKind.String)_=MacQuietly(()=>MacNotifyRead(source,resource.GetString()!));}));
         hub.On<JsonElement>("MessageRecalled",id=>MainThread.BeginInvokeOnMainThread(()=>{if(desktopOwner==source&&desktopArchive?.Owner==source&&id.ValueKind==JsonValueKind.String)try{desktopArchive.Remove(id.GetString()!);}catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidOperationException){}}));
         hub.On<string>("SessionEnded",reason=>MainThread.BeginInvokeOnMainThread(()=>{if(desktopOwner==source)source.End(reason);}));
         hub.On("TimetableAvailabilityChanged",()=>MainThread.InvokeOnMainThreadAsync(()=>desktopOwner==source?RefreshDesktopTimetable(source):Task.CompletedTask));
@@ -346,7 +349,9 @@ public sealed partial class MessengerPage
         sendItem.Clicked+=(_,_)=>{if(send.IsEnabled)send.SendClicked();};
         var messageMenu=new MenuBarItem{Text="메시지"};messageMenu.Add(sendItem);page.MenuBarItems.Add(messageMenu);
         ToolTipProperties.SetText(send,"보내기 · ⌘Return");
-        var attach=DesktopButton("파일 첨부");var paste=DesktopButton("붙여넣기");paste.AutomationId="mac-compose-paste";ToolTipProperties.SetText(paste,"복사한 사진이나 파일을 첨부합니다");
+        var attach=DesktopButton("파일 첨부");var paste=DesktopButton("붙여넣기");paste.AutomationId="mac-compose-paste";ToolTipProperties.SetText(paste,"복사한 사진은 본문의 커서 자리에 넣고, 복사한 파일은 첨부합니다");
+        // Pictures in the text: "[그림 1]" stands where each was pasted and the picture goes there when sent.
+        var pictures=new Dictionary<string,string>();
         var attaching=false;
         Label FileLabel(string name,long size){var label=Text(name+" · "+FileSize(size),12);label.MaxLines=1;label.LineBreakMode=LineBreakMode.TailTruncation;return label;}
         async Task AddAttachment(FileResult file,string key)
@@ -393,6 +398,15 @@ public sealed partial class MessengerPage
         {
             var paths=MacClipboard.Take();
             if(paths.Length==0)throw new InvalidOperationException("붙여넣을 사진이나 파일이 없습니다. 사진이나 파일을 먼저 복사하세요.");
+            if(paths is [var picture]&&MacClipboard.Pasted(picture))
+            {
+                var before=files.Count;await AddPath(picture);if(files.Count==before)return;
+                var mark=$"[그림 {pictures.Count+1}]";while(pictures.ContainsKey(mark))mark=$"[그림 {pictures.Count+2}]";
+                pictures[mark]=files[^1].Id;files[^1].Label.Text=mark+" · 본문에 넣은 그림";
+                var words=text.Text??"";var at=Math.Clamp(text.CursorPosition,0,words.Length);
+                text.Text=words.Insert(at,mark);text.CursorPosition=at+mark.Length;text.Focus();
+                return;
+            }
             foreach(var path in paths)await AddPath(path);
         });
         fileZone.Add(attach);fileZone.Add(paste,1);fields.Add(DesktopPanel(fileZone,10,Canvas),0,4);
@@ -447,7 +461,7 @@ public sealed partial class MessengerPage
             ["files"]=new JsonArray(files.Select(f=>(JsonNode?)new JsonObject{["id"]=f.Id,["name"]=f.Name,["size"]=f.Size,["path"]=f.Path}).ToArray()),
             ["collect"]=collect.IsChecked,["collectDate"]=collectDate.Date?.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture),
             ["schedule"]=schedule.IsChecked,["scheduleDate"]=scheduleDate.Date?.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture),["scheduleTime"]=scheduleTime.Time is TimeSpan chosenTime?chosenTime.ToString(@"hh\:mm",CultureInfo.InvariantCulture):null,
-            ["pending"]=pending?.DeepClone()
+            ["pending"]=pending?.DeepClone(),["pictures"]=new JsonObject(pictures.Select(p=>KeyValuePair.Create(p.Key,(JsonNode?)JsonValue.Create(p.Value))))
         };
         // Saved on every leave, so a closed window loses nothing; a sent message takes its draft with it.
         bool SaveDraft(){if(sent||Empty()||desktopArchive?.Owner!=source)return false;try{desktopArchive.SaveDraft(draft,DraftValue());return true;}catch(Exception e)when(e is IOException or UnauthorizedAccessException or CryptographicException){error.Text=DesktopArchiveFailed;return false;}}
@@ -474,6 +488,8 @@ public sealed partial class MessengerPage
                 foreach(var file in kept.Where(f=>staged.Contains(Field(f,"id"))))
                 {var name=FileLabel(Field(file,"name")??"",file.GetProperty("size").GetInt64());names.Add(name);files.Add((Field(file,"id")!,Field(file,"path")??"",file.GetProperty("size").GetInt64(),name,Field(file,"name")??""));}
                 if(files.Count<kept.Length)error.Text="기간이 지난 첨부파일은 빠졌습니다. 해당 파일을 다시 첨부하세요.";
+                if(saved.TryGetProperty("pictures",out var marks)&&marks.ValueKind==JsonValueKind.Object)
+                    foreach(var mark in marks.EnumerateObject())if(mark.Value.GetString() is{} id&&files.FirstOrDefault(f=>f.Id==id) is{Label:not null} file){pictures[mark.Name]=id;file.Label.Text=mark.Name+" · 본문에 넣은 그림";}
             }
             collect.IsChecked=Flag(saved,"collect");if(DateTime.TryParseExact(Field(saved,"collectDate"),"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var cd))collectDate.Date=cd;
             schedule.IsChecked=Flag(saved,"schedule");if(DateTime.TryParseExact(Field(saved,"scheduleDate"),"yyyy-MM-dd",CultureInfo.InvariantCulture,DateTimeStyles.None,out var sd))scheduleDate.Date=sd;
@@ -520,10 +536,12 @@ public sealed partial class MessengerPage
                     }
                     // An older server must not silently take a scheduled message for immediate delivery.
                     if(scheduledAt is not null)await source.Get("api/messages/scheduled");
-                    pending=new JsonObject{["clientId"]=client,["title"]=title.Text??"",["body"]=text.Text,["recipientIds"]=new JsonArray(ids.Select(x=>(JsonNode?)JsonValue.Create(x)).ToArray()),["attachmentIds"]=new JsonArray(files.Select(x=>(JsonNode?)JsonValue.Create(x.Id)).ToArray()),["all"]=false};
+                    var (written,format)=MacPictureFormat(text.Text??"",pictures.Where(p=>files.Any(f=>f.Id==p.Value)).ToDictionary());
+                    pending=new JsonObject{["clientId"]=client,["title"]=title.Text??"",["body"]=written,["recipientIds"]=new JsonArray(ids.Select(x=>(JsonNode?)JsonValue.Create(x)).ToArray()),["attachmentIds"]=new JsonArray(files.Select(x=>(JsonNode?)JsonValue.Create(x.Id)).ToArray()),["all"]=false};
                     // 서버가 마감일을 한국 시간 23:59:59로 맞춘다.
                     if(collect.IsChecked)pending["submissionDeadline"]=new DateTimeOffset(deadline.AddHours(12),TimeSpan.FromHours(9)).ToUnixTimeMilliseconds();
                     if(scheduledAt is not null)pending["scheduledAt"]=scheduledAt;
+                    if(format is not null)pending["format"]=JsonNode.Parse(JsonSerializer.Serialize(format,MobileJson.Default.MessageFormat));
                     Lock(true);
                 }
                 var scheduled=pending.ContainsKey("scheduledAt");
@@ -588,7 +606,6 @@ public sealed partial class MessengerPage
     {
         var scroll=page.Content;var stack=(VerticalStackLayout)((ScrollView)scroll).Content;stack.Padding=new Thickness(32,24);stack.Spacing=16;
         var heading=(Label)stack.Children[0];heading.Text=SchoolMessenger.Shared.MessageText.Tidy(heading.Text);heading.FontSize=25;heading.MaxLines=1;heading.LineBreakMode=LineBreakMode.TailTruncation;ToolTipProperties.SetText(heading,heading.Text);
-        if(stack.Children[1] is Label{FormattedText:{} formatted})foreach(var span in formatted.Spans)span.FontSize*=1.25;
         // Windows reader: sender avatar, name and time, the read count as an accent pill, then a hairline above the body.
         var message=value.GetProperty("message");var senderName=message.GetProperty("senderName").GetString()??"";
         var meta=new Grid{ColumnDefinitions={new(GridLength.Auto),new(GridLength.Star),new(GridLength.Auto)},ColumnSpacing=12};
@@ -611,7 +628,10 @@ public sealed partial class MessengerPage
         var grid=new Grid{RowDefinitions={new(GridLength.Star),new(GridLength.Auto)},BackgroundColor=Surface};grid.Add(scroll);
         var sender=message.GetProperty("senderId").GetString();
         var reply=DesktopButton("답장",()=>MacCompose(sender,subject:SchoolMessenger.Shared.MessageText.ReplyTitle(Field(message,"title"))),true);reply.Margin=new Thickness(24,12);reply.MinimumWidthRequest=100;reply.HorizontalOptions=LayoutOptions.End;
-        grid.Add(reply,0,1);grid.Add(Rule(),0,1);
+        // 삭제 takes it out of this teacher's own mailbox only, next to 답장 as on Windows.
+        var remove=DesktopButton("삭제",()=>MacDelete(source,message.GetProperty("id").GetString()!));remove.AutomationId="mac-message-delete";remove.TextColor=Danger;remove.BorderColor=DangerLine;
+        reply.Margin=new Thickness(0);var actions=new HorizontalStackLayout{Spacing=8,Margin=new Thickness(24,12),HorizontalOptions=LayoutOptions.End,Children={remove,reply}};
+        grid.Add(actions,0,1);grid.Add(Rule(),0,1);
         if(Field(value,"submissionRequestId") is{} requestId){var collect=DesktopButton("파일 제출 현황",()=>MacWork("submission-requests",requestId));collect.AutomationId="mac-open-submission";collect.Margin=new Thickness(24,12);collect.HorizontalOptions=LayoutOptions.Start;grid.Add(collect,0,1);}
         page.Content=grid;page.AutomationId="mac-message-reader";
     }

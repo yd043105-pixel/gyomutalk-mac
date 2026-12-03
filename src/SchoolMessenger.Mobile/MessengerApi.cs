@@ -117,8 +117,13 @@ public sealed class MessengerApi : IDisposable
         if(Session.GetProperty("user").ValueKind==JsonValueKind.Object&&(!Session.GetProperty("user").TryGetProperty("role",out var familyRole)||familyRole.GetString() is not("parent" or "student"))){await Logout();throw new InvalidOperationException("학생·학부모용 학교 앱은 학교 소식 서버의 학생·학부모 계정으로 로그인하세요.");}
 #endif
     }
+    // A dropped connection reads in plain words instead of the operating system's socket text; the exception type stays the same.
+    static bool Network(Exception error)=>error is HttpRequestException or TaskCanceledException or TimeoutException;
+    static Exception Rephrase(Exception error)=>error is HttpRequestException e
+        ?new HttpRequestException("학교 서버에 연결하지 못했습니다. 인터넷 연결을 확인하고 잠시 후 다시 시도하세요.",e.InnerException,e.StatusCode)
+        :new TaskCanceledException("학교 서버가 응답하지 않습니다. 잠시 후 다시 시도하세요.",error.InnerException);
     public async Task<JsonElement> Get(string path)
-    {using var response=await http.GetAsync(path);await Check(response);return await Read(response);}
+    {try{using var response=await http.GetAsync(path);await Check(response);return await Read(response);}catch(Exception error)when(Network(error)){throw Rephrase(error);}}
     public async Task RefreshAttachmentLimit()
     {
         try
@@ -131,7 +136,8 @@ public sealed class MessengerApi : IDisposable
     public async Task<JsonElement> Send(string path,object? body=null,HttpContent? content=null,HttpMethod? method=null)
     {
         if(csrf.Length==0)await Refresh();using var request=new HttpRequestMessage(method??HttpMethod.Post,path);request.Headers.Add("X-CSRF-TOKEN",csrf);var payload=body??new MobileEmpty();request.Content=content??JsonContent.Create(payload,MobileJson.Default.GetTypeInfo(payload.GetType())??throw new InvalidOperationException("지원하지 않는 요청입니다."));
-        using var response=await (content?.Headers.ContentType?.MediaType=="application/octet-stream"?transfers:http).SendAsync(request);await Check(response);var value=await Read(response);await Persist();return value;
+        HttpResponseMessage response;try{response=await (content?.Headers.ContentType?.MediaType=="application/octet-stream"?transfers:http).SendAsync(request);}catch(Exception error)when(Network(error)){throw Rephrase(error);}
+        using var _=response;await Check(response);var value=await Read(response);await Persist();return value;
     }
     public async Task Login(string username,string password,bool remember)
     {Remember=remember;await Refresh();await Send("api/login",new MobileLogin(username,password,remember));await Refresh();}

@@ -5,6 +5,8 @@ namespace SchoolMessenger.Mobile;
 // What Ctrl+V gives a Windows chat: a copied picture becomes a PNG file, copied files keep their paths.
 static class MacClipboard
 {
+    // A picture taken from the clipboard (not a copied file): the message window puts it in the text.
+    public static bool Pasted(string path)=>Path.GetFullPath(path).StartsWith(Path.Combine(FileSystem.CacheDirectory,"yy-paste")+Path.DirectorySeparatorChar,StringComparison.Ordinal);
     public static string[] Take()
     {
         var board=UIPasteboard.General;var paths=new List<string>();
