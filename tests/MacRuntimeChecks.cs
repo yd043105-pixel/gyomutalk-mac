@@ -356,8 +356,8 @@ internal static class MacRuntimeChecks
             var groupRow=Views(opened.Content).OfType<Button>().First(b=>b.AutomationId=="mac-roster-group");
             Check(FlyoutBase.GetContextFlyout(groupRow) is MenuFlyout groupMenu&&new[]{"메시지 보내기","파일 보내기","채팅하기","설문 보내기"}.All(name=>groupMenu.OfType<MenuFlyoutItem>().Any(i=>i.Text.StartsWith(name,StringComparison.Ordinal))),"Right-click on a group name writes to everyone in it");
             await Page.MacEscape();Check(Page.Navigation.NavigationStack.Count==1,"Esc goes back from an opened page");
-            var typed=new Entry{Text=""};var typing=new ContentPage{Content=typed};MessengerPage.MacVerifyWatch(typing);typing.Content=new VerticalStackLayout{Children={typed}};
-            await Page.Navigation.PushAsync(typing);typed.Focus();await Wait(()=>typed.IsFocused);typed.Text="쓰던 글";var asked=0;
+            var typedBox=new Entry{Text=""};var typing=new ContentPage{Content=typedBox};MessengerPage.MacVerifyWatch(typing);typing.Content=new VerticalStackLayout{Children={typedBox}};
+            await Page.Navigation.PushAsync(typing);typedBox.Focus();await Wait(()=>typedBox.IsFocused);typedBox.Text="쓰던 글";var asked=0;
             await Page.MacEscape(()=>{asked++;return Task.FromResult(false);});Check(asked==1&&Page.Navigation.NavigationStack.Count>1,"Esc asks before closing a page with something typed");
             await Page.MacEscape(()=>Task.FromResult(true));Check(Page.Navigation.NavigationStack.Count==1,"Esc closes the page once the teacher agrees");
             Check(!Page.MacCanEscape,"Esc leaves the main screen alone");
