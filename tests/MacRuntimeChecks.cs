@@ -346,7 +346,8 @@ internal static class MacRuntimeChecks
             await Page.MacVerifyChat([sample]);
             await Wait(()=>Views(Page.MacVerifyContent!).OfType<Image>().Any(i=>i.AutomationId=="mac-chat-picture"));
             var line=Views(Page.MacVerifyContent!).ToArray();var picture=line.OfType<Image>().Last(i=>i.AutomationId=="mac-chat-picture");
-            Check(!line.OfType<Label>().Any(l=>Words(l)=="첨부파일")&&!line.OfType<Button>().Any(b=>b.Text?.Contains(".png",StringComparison.Ordinal)==true),"A chat picture shows without its file name, button or stand-in word");
+            var talk=Views(line.OfType<ScrollView>().Last(s=>Views(s).Contains(picture))).ToArray(); // not the room list, whose last line may say 첨부파일
+            Check(!talk.OfType<Label>().Any(l=>Words(l)=="첨부파일")&&!talk.OfType<Button>().Any(b=>b.Text?.Contains(".png",StringComparison.Ordinal)==true),"A chat picture shows without its file name, button or stand-in word");
             Check(FlyoutBase.GetContextFlyout(picture) is MenuFlyout pictureMenu&&pictureMenu.OfType<MenuFlyoutItem>().Any(i=>i.Text=="사진 복사")&&pictureMenu.OfType<MenuFlyoutItem>().Any(i=>i.Text.StartsWith("다른 이름으로 저장",StringComparison.Ordinal)),"Right-click on a chat picture downloads and copies it");
             var keptPicture=await Page.MacVerifySavePicture(new(pictureId,"화면 확인.png",1,true));
             Check(keptPicture is not null&&new FileInfo(keptPicture).Length>0,"A chat picture is saved from the copy on this Mac, after the server's 30 days too");if(keptPicture is not null)File.Delete(keptPicture);File.Delete(picturePath);
