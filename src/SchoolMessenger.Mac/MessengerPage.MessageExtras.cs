@@ -59,7 +59,7 @@ public sealed partial class MessengerPage
         }
     }
     // Where the picture goes: a note while it loads or when it cannot be shown, then the picture. A click opens it large.
-    View MacPictureView(MessengerApi source, string id, double width = 520)
+    View MacPictureView(MessengerApi source, string id, double width = 520, MacPictureFile? file = null)
     {
         var note = Text("그림 불러오는 중…", 12); note.TextColor = Muted;
         var holder = new ContentView { Content = note, HorizontalOptions = LayoutOptions.Start };
@@ -68,11 +68,12 @@ public sealed partial class MessengerPage
         {
             var bytes = await MacPicture(source, id);
             var size = bytes is null ? default : PictureSize(bytes);
-            if (bytes is null || size.Width <= 0) { note.Text = "그림을 불러오지 못했습니다."; return; }
+            if (bytes is null || size.Width <= 0) { note.Text = file?.Expired == true ? "보관 기간이 지나 볼 수 없는 그림입니다." : "그림을 불러오지 못했습니다."; if (file is not null) { ToolTipProperties.SetText(holder, file.Name); if (!file.Expired) MacFileMenu(holder, elsewhere => MacReceive(source, file.Id, file.Name, elsewhere)); } return; }
             var shown = Math.Min(width, size.Width);
             var image = new Image { Source = ImageSource.FromStream(() => new MemoryStream(bytes)), Aspect = Aspect.AspectFit, WidthRequest = shown, HeightRequest = shown * size.Height / size.Width, HorizontalOptions = LayoutOptions.Start };
-            var tap = new TapGestureRecognizer(); tap.Tapped += async (_, _) => await MacEnlarge(bytes, size); image.GestureRecognizers.Add(tap);
-            ToolTipProperties.SetText(image, "누르면 크게 봅니다");
+            var tap = new TapGestureRecognizer(); tap.Tapped += async (_, _) => await MacEnlarge(bytes, size, file is null ? null : MacPictureBar(source, file, bytes)); image.GestureRecognizers.Add(tap);
+            ToolTipProperties.SetText(image, file is null ? "누르면 크게 봅니다" : "누르면 크게 봅니다 · 오른쪽 클릭: 다운로드, 복사");
+            if (file is not null) { image.AutomationId = "mac-chat-picture"; SemanticProperties.SetDescription(image, file.Name); FlyoutBase.SetContextFlyout(image, MacPictureMenu(source, file, bytes)); }
             holder.Content = image;
         }
     }
@@ -82,11 +83,12 @@ public sealed partial class MessengerPage
         try { using var stream = new MemoryStream(bytes); var picture = Microsoft.Maui.Graphics.Platform.PlatformImage.FromStream(stream); return picture is null ? default : new Size(picture.Width, picture.Height); }
         catch (Exception error) when (error is not OutOfMemoryException) { return default; }
     }
-    async Task MacEnlarge(byte[] bytes, Size size)
+    async Task MacEnlarge(byte[] bytes, Size size, View? bar = null)
     {
         var page = DesktopPage("그림");
         var image = new Image { Source = ImageSource.FromStream(() => new MemoryStream(bytes)), Aspect = Aspect.AspectFit, WidthRequest = size.Width, HeightRequest = size.Height };
         ((Grid)page.Content).Add(new ScrollView { Orientation = ScrollOrientation.Both, Content = image }, 0, 1);
+        if (bar is not null) ((Grid)page.Content).Add(bar, 0, 2);
         await Navigation.PushAsync(page);
     }
     // A message body as written: its formatting, addresses as links, and its pictures in place.

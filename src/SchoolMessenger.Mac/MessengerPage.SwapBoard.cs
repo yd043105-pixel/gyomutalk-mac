@@ -76,6 +76,7 @@ public sealed partial class MessengerPage
     {
         var state = new SwapBoard { Week = selected.Date.AddDays(-((int)selected.DayOfWeek + 6) % 7), Manager = manager };
         var page = DesktopPage("수업 교체 신청");
+        macUnfinished.Add(page, () => state.Moves.Count > 0);
         var host = new ContentView { Padding = new Thickness(20, 12, 20, 14) };
         ((Grid)page.Content).Add(host, 0, 1);
         var status = Text("", 12); status.TextColor = Muted; status.MaxLines = 2; status.LineBreakMode = LineBreakMode.TailTruncation;

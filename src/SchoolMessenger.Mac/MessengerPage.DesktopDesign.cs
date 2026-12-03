@@ -42,7 +42,7 @@ public sealed partial class MessengerPage
         var name=new FormattedString();name.Spans.Add(new Span{Text="교무톡 · ",TextColor=Muted});name.Spans.Add(new Span{Text=title,TextColor=Navy,FontAttributes=FontAttributes.Bold});
         var caption=Text("",14);caption.FormattedText=name;caption.VerticalOptions=LayoutOptions.Center;caption.MaxLines=1;header.Add(caption,1);
         var close=DesktopButton("닫기",async()=>await Navigation.PopAsync());close.FontSize=14;close.MinimumHeightRequest=36;close.Padding=new Thickness(14,4);header.Add(close,2);
-        root.Add(header);var rule=Rule();rule.VerticalOptions=LayoutOptions.End;root.Add(rule);page.Content=root;return page;
+        root.Add(header);var rule=Rule();rule.VerticalOptions=LayoutOptions.End;root.Add(rule);page.Content=root;MacWatchTyping(page);return page;
     }
     partial void ConfigureDesktop()
     {

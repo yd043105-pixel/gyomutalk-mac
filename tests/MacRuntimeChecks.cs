@@ -31,7 +31,9 @@ public sealed partial class MessengerPage
     internal Task MacVerifyBundles()=>MacBundleEditor(api!);
     internal async Task MacVerifyFixedTimes()=>await MacFixedTimes(api!,await api!.Get("api/timetable/setup"));
     internal Task MacVerifyCompose()=>MacCompose();
+    internal static void MacVerifyWatch(ContentPage page)=>MacWatchTyping(page);
     internal Task MacVerifyPeople()=>MacPeople();
+    internal Task<string?> MacVerifySavePicture(MacPictureFile file)=>MacSavePicture(api!,file);
     internal Task MacVerifyDetail(string id)=>OfficeDetail(id);
     internal ContentView? MacVerifyReader=>desktopReader;
     internal async Task<MessageArchive> MacVerifyArchive(){var source=api!;await SynchronizeDesktopArchive(source);return desktopArchive?.Owner==source?desktopArchive:throw new InvalidOperationException("Mac message archive did not open");}
@@ -332,7 +334,33 @@ internal static class MacRuntimeChecks
             Check(!chatInput.IsReadOnly&&chatInput.IsEnabled,"Mac chat sends a line and keeps the box ready for the next one");
             var rooms=(await admin.Get("api/chats")).EnumerateArray().ToArray();var roomId=rooms.First(r=>r.GetProperty("members").EnumerateArray().Any(m=>m.GetProperty("id").GetString()==sample)).GetProperty("id").GetString()!;
             Check((await Page.MacVerifyArchive()).ChatEntries(roomId).Any(e=>e.GetProperty("body").GetString()!.Contains("체험학습 안내문")),"Mac keeps its own sealed copy of the chat room");
+            // A picture sent without words is only the picture: no file name under it, no stand-in word above it.
+            var picturePath=Path.Combine(FileSystem.CacheDirectory,"화면 확인.png");
+            {
+                var renderer=new UIGraphicsImageRenderer(new CoreGraphics.CGSize(240,135));
+                using var drawn=renderer.CreateImage(c=>{UIColor.FromRGB(36,99,235).SetFill();c.FillRect(new CoreGraphics.CGRect(0,0,240,135));});
+                using var png=drawn.AsPNG()!;File.WriteAllBytes(picturePath,png.ToArray());
+            }
+            var pictureId=(await Page.MacVerifyApi.Upload(new FileResult(picturePath),false)).GetProperty("id").GetString()!;
+            await Page.MacVerifyApi.Send("api/chats/"+roomId+"/messages",content:Json(new JsonObject{["clientId"]=Guid.NewGuid().ToString("N"),["body"]="",["attachmentIds"]=new JsonArray((JsonNode?)JsonValue.Create(pictureId))}));
+            await Page.MacVerifyChat([sample]);
+            await Wait(()=>Views(Page.MacVerifyContent!).OfType<Image>().Any(i=>i.AutomationId=="mac-chat-picture"));
+            var line=Views(Page.MacVerifyContent!).ToArray();var picture=line.OfType<Image>().Last(i=>i.AutomationId=="mac-chat-picture");
+            Check(!line.OfType<Label>().Any(l=>Words(l)=="첨부파일")&&!line.OfType<Button>().Any(b=>b.Text?.Contains(".png",StringComparison.Ordinal)==true),"A chat picture shows without its file name, button or stand-in word");
+            Check(FlyoutBase.GetContextFlyout(picture) is MenuFlyout pictureMenu&&pictureMenu.OfType<MenuFlyoutItem>().Any(i=>i.Text=="사진 복사")&&pictureMenu.OfType<MenuFlyoutItem>().Any(i=>i.Text.StartsWith("다른 이름으로 저장",StringComparison.Ordinal)),"Right-click on a chat picture downloads and copies it");
+            var keptPicture=await Page.MacVerifySavePicture(new(pictureId,"화면 확인.png",1,true));
+            Check(keptPicture is not null&&new FileInfo(keptPicture).Length>0,"A chat picture is saved from the copy on this Mac, after the server's 30 days too");if(keptPicture is not null)File.Delete(keptPicture);File.Delete(picturePath);
             await Capture("mac-chat.png");
+            // Esc goes back from an opened page, and asks first when something typed would be lost.
+            await Page.MacVerifyPeople();await Wait(()=>Page.Navigation.NavigationStack.Count>1);var opened=(ContentPage)Page.Navigation.NavigationStack[^1];
+            var groupRow=Views(opened.Content).OfType<Button>().First(b=>b.AutomationId=="mac-roster-group");
+            Check(FlyoutBase.GetContextFlyout(groupRow) is MenuFlyout groupMenu&&new[]{"메시지 보내기","파일 보내기","채팅하기","설문 보내기"}.All(name=>groupMenu.OfType<MenuFlyoutItem>().Any(i=>i.Text.StartsWith(name,StringComparison.Ordinal))),"Right-click on a group name writes to everyone in it");
+            await Page.MacEscape();Check(Page.Navigation.NavigationStack.Count==1,"Esc goes back from an opened page");
+            var typed=new Entry{Text=""};var typing=new ContentPage{Content=typed};MessengerPage.MacVerifyWatch(typing);typing.Content=new VerticalStackLayout{Children={typed}};
+            await Page.Navigation.PushAsync(typing);typed.Focus();await Wait(()=>typed.IsFocused);typed.Text="쓰던 글";var asked=0;
+            await Page.MacEscape(()=>{asked++;return Task.FromResult(false);});Check(asked==1&&Page.Navigation.NavigationStack.Count>1,"Esc asks before closing a page with something typed");
+            await Page.MacEscape(()=>Task.FromResult(true));Check(Page.Navigation.NavigationStack.Count==1,"Esc closes the page once the teacher agrees");
+            Check(!Page.MacCanEscape,"Esc leaves the main screen alone");
             // Unread counts: a colleague's message raises the number on the sidebar.
             using(var colleague=new MessengerApi(office,true))
             {

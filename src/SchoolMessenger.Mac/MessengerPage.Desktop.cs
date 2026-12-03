@@ -178,6 +178,22 @@ public sealed partial class MessengerPage
                     if(!favorites.Add(id))favorites.Remove(id);SaveMacList("mac-favorites-"+me,favorites);Show();break;
             }
         }
+        MenuFlyout GroupMenu(string name,string[] ids)
+        {
+            var menu=new MenuFlyout();
+            void Add(string text,Func<Task> action){var item=new MenuFlyoutItem{Text=text};item.Clicked+=async(_,_)=>await Run(action);menu.Add(item);}
+            Add($"메시지 보내기 · {ids.Length}명",()=>MacCompose(selectedIds:ids));
+            Add($"파일 보내기 · {ids.Length}명",()=>MacCompose(selectedIds:ids,pickFiles:true));
+            var others=ids.Where(id=>id!=me).ToArray();
+            // A chat with several people always makes a new room, so it is asked first.
+            if(MacFeature("chat")&&others.Length>0)Add($"채팅하기 · {others.Length}명",async()=>
+            {
+                if(others.Length>1&&!await page.DisplayAlertAsync("채팅하기",$"{name} {others.Length}명과 새 대화방을 만들까요?","만들기","취소"))return;
+                await Navigation.PopAsync();SelectRail("chat");await MacChat(members:others);
+            });
+            if(MacFeature("survey"))Add($"설문 보내기 · {ids.Length}명",async()=>{await Navigation.PopAsync();SelectRail("survey");await MacSurveys("sent",null,true,ids);});
+            return menu;
+        }
         void Show()
         {
             rows.Clear(); checks.Clear();SortLabel();
@@ -203,6 +219,8 @@ public sealed partial class MessengerPage
                 header.BackgroundColor = Colors.Transparent;header.BorderWidth = 0;header.TextColor = Muted;header.FontAttributes = FontAttributes.Bold;
                 header.FontSize = compact?13:14;header.MinimumHeightRequest = compact?26:32;header.Padding = new Thickness(6,compact?2:4);
                 header.Margin = new Thickness(indent, compact?2:6, 0, 0);
+                // The same choices as on one person, for everyone in the group.
+                FlyoutBase.SetContextFlyout(header, GroupMenu(group.Name, group.AllIds()));header.AutomationId="mac-roster-group";
                 rows.Add(header);
                 if (!expanded) return;
                 foreach (var child in group.Children) AddGroup(child, indent + 20);
