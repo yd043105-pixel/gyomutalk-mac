@@ -231,7 +231,8 @@ public sealed class MessengerApi : IDisposable
     {
         if(response.Headers.TryGetValues("X-Session-Ended",out var ended))Ended=ended.FirstOrDefault();
         if(response.IsSuccessStatusCode)return;if(response.StatusCode==HttpStatusCode.Unauthorized){Ended??="expired";DeleteShares(ShareFolder());SecureStorage.Default.Remove(key);Session=default;Invalidated?.Invoke();}
-        string message=(int)response.StatusCode switch{401=>EndedText(Ended),403=>"승인된 계정과 담당 학급 권한을 확인하세요.",429=>"요청이 많습니다. 잠시 후 다시 시도하세요.",_=>"서버 연결·학교 접속 권한을 확인하세요."};
+        // 404/405 with no reason of the server's own: no such address, so the school server is older than this program.
+        string message=(int)response.StatusCode switch{401=>EndedText(Ended),403=>"승인된 계정과 담당 학급 권한을 확인하세요.",429=>"요청이 많습니다. 잠시 후 다시 시도하세요.",404 or 405=>"학교 서버가 아직 이 기능이 없는 이전 버전입니다. 서버 PC가 새 버전으로 업데이트되면(보통 그날 밤) 쓸 수 있습니다.",_=>"서버 연결·학교 접속 권한을 확인하세요."};
         try{var data=await response.Content.ReadFromJsonAsync(MobileJson.Default.JsonElement);if(data.TryGetProperty("error",out var error))message=error.GetString()??message;}catch(JsonException){}
         throw new MessengerApiRefusal((int)response.StatusCode,message);
     }
@@ -283,4 +284,5 @@ internal record MobileEmpty;
 [JsonSerializable(typeof(TimetableSuggestion[]))]
 [JsonSerializable(typeof(TimetableLink[]))]
 [JsonSerializable(typeof(TimetableFixedTime[]))]
+[JsonSerializable(typeof(string[]))]
 internal partial class MobileJson:JsonSerializerContext;

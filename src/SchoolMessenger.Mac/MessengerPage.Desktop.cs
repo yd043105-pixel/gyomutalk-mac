@@ -320,12 +320,14 @@ public sealed partial class MessengerPage
         string[] Matches(string text)=>directory.Where(p=>!recipients.Contains(p.Key)&&p.Value.Contains(text,StringComparison.CurrentCultureIgnoreCase))
             .OrderBy(p=>p.Value.StartsWith(text,StringComparison.CurrentCultureIgnoreCase)?0:1).ThenBy(p=>p.Value,StringComparer.Create(KoreanCulture,false)).Take(30).Select(p=>p.Key).ToArray();
         void Add(string id){if(locked)return;Pick(id);typed.Text="";suggestionBox.IsVisible=false;ShowRecipients();typed.Focus();}
-        typed.TextChanged+=(_,_)=>
+        typed.TextChanged+=(_,e)=>
         {
             var text=typed.Text?.Trim()??"";suggestions.Clear();
-            // A pasted list ("가상교사01, 가상교사02") adds everyone whose name matches exactly one person.
+            // A pasted list ("가상교사01, 가상교사02") adds everyone whose name matches exactly one person. Only a paste (several
+            // letters at once) counts, as on Windows: rewriting the box while a name is typed would break the Korean input method.
             var parts=text.Split([',',';','\n','\r','\t'],StringSplitOptions.TrimEntries|StringSplitOptions.RemoveEmptyEntries);
-            if(parts.Length>=2)
+            var pasted=(e.NewTextValue?.Length??0)-(e.OldTextValue?.Length??0)>1;
+            if(parts.Length>=2&&pasted)
             {
                 var left=new List<string>();
                 foreach(var part in parts){var hits=everyone.Where(p=>Field(p,"name")==part).ToArray();if(hits.Length==1)Pick(RowId(hits[0]));else left.Add(part);}

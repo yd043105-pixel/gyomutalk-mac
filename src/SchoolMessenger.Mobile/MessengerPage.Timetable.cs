@@ -46,6 +46,7 @@ public sealed partial class MessengerPage
             var swap=DesktopButton("수업 교체 신청",()=>MacSwapBoard(source,date.Date??DateTime.Today,manager),true);swap.AutomationId="mac-swap-board";scheduleTools.Add(swap);
             scheduleTools.Add(DesktopButton("교체 신청 현황",()=>MacSwapQueue(source,setup,manager)));
             if(manager) scheduleTools.Add(DesktopButton("묶음수업",()=>MacBundleEditor(source)));
+            if(manager) scheduleTools.Add(DesktopButton("사용 방법",()=>MacScheduleGuide()));
             if(manager) scheduleTools.Add(DesktopButton("게시 이력",()=>MacScheduleHistory(source)));
             scheduleTools.Add(printButton);
             foreach(var tool in scheduleTools.Children.OfType<View>())tool.Margin=new Thickness(0,0,8,6);

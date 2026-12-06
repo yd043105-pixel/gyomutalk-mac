@@ -29,6 +29,10 @@ public sealed partial class MessengerPage
         {
             var rules = (await source.Get("api/timetable/bundle-rules")).Deserialize(MobileJson.Default.TimetableBundleRuleArray)!;
             var lessons = (await source.Get("api/timetable/base-lessons")).Deserialize(MobileJson.Default.TimetableBaseLessonArray)!;
+            // 교체하지 않는 과목 (creative activities) are not bundled. A server before 0.1.18 keeps none.
+            string[] kept;
+            try { kept = (await source.Get("api/timetable/kept-subjects")).Deserialize(MobileJson.Default.StringArray) ?? []; }
+            catch (Exception error) when (error is InvalidOperationException or HttpRequestException or JsonException) { kept = []; }
             var colors = await LoadBundleColors(source);
             if (!MacScheduleActive(source)) return;
             body.Clear();
@@ -70,7 +74,11 @@ public sealed partial class MessengerPage
             var pickers = new Grid { ColumnDefinitions = { new(new GridLength(140)), new(GridLength.Star) }, ColumnSpacing = 10 };
             VerticalStackLayout Field(string label, View input) { var stack = new VerticalStackLayout { Spacing = 4 }; var caption = Text(label, 12); caption.TextColor = Muted; stack.Add(caption); stack.Add(input); return stack; }
             // Pickers sit in a bordered box like the other fields.
-            pickers.Add(Field("1. 학년", DesktopPanel(grade, 6))); pickers.Add(Field("2. 과목", DesktopPanel(subject, 6)), 1); form.Add(pickers);
+            // 과목 찾기: letters or first consonants narrow the subjects; the ones that fit show under the box to tap.
+            var search = new Entry { ClassId = "school-field", Placeholder = "과목 이름이나 초성 (예: ㅎㅂ)", MaxLength = 40, AutomationId = "mac-bundle-search" };
+            var matches = new FlexLayout { Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap };
+            var subjectField = new VerticalStackLayout { Spacing = 6 }; subjectField.Add(DesktopPanel(search, 6)); subjectField.Add(matches); subjectField.Add(DesktopPanel(subject, 6));
+            pickers.Add(Field("1. 학년", DesktopPanel(grade, 6))); pickers.Add(Field("2. 과목", subjectField), 1); form.Add(pickers);
             var classesCaption = Text("3. 분반 · 함께 움직일 반을 체크", 12); classesCaption.TextColor = Muted; form.Add(classesCaption);
             var classes = new VerticalStackLayout { Spacing = 2 }; form.Add(DesktopPanel(classes, 10, Subtle));
             var count = Text("", 12, true); form.Add(count);
@@ -109,12 +117,28 @@ public sealed partial class MessengerPage
                     row.Add(box); row.Add(label); classes.Add(row);
                 }
             }
-            grade.SelectedIndexChanged += (_, _) =>
+            // Typing changes the lists only; the box keeps what the Korean input method is composing.
+            void Subjects()
             {
-                subjects = grade.SelectedIndex < 0 ? [] : lessons.Where(l => l.Grade == grades[grade.SelectedIndex]).Select(l => l.Subject).Distinct().Order(StringComparer.Create(KoreanCulture, false)).ToArray();
+                var was = subject.SelectedIndex >= 0 && subject.SelectedIndex < subjects.Length ? subjects[subject.SelectedIndex] : null;
+                var typed = (search.Text ?? "").Trim();
+                subjects = grade.SelectedIndex < 0 ? [] : lessons.Where(l => l.Grade == grades[grade.SelectedIndex] && !kept.Contains(l.Subject) && (typed.Length == 0 || SubjectSearch.Matches(l.Subject, typed)))
+                    .Select(l => l.Subject).Distinct().Order(StringComparer.Create(KoreanCulture, false)).ToArray();
                 subject.ItemsSource = subjects.Select(s => s + " · " + lessons.Count(l => l.Grade == grades[grade.SelectedIndex] && l.Subject == s) + "개 반").ToArray();
-                subject.SelectedIndex = subjects.Length > 0 ? 0 : -1; Classes();
-            };
+                subject.SelectedIndex = was is not null && Array.IndexOf(subjects, was) is >= 0 and var at ? at : subjects.Length > 0 ? 0 : -1;
+                matches.Clear();
+                if (typed.Length > 0 && subjects.Length == 0) { var none = Text($"‘{typed}’에 맞는 과목이 없습니다.", 12); none.TextColor = Faint; matches.Add(none); }
+                if (typed.Length > 0)
+                    foreach (var (name, index) in subjects.Select((s, i) => (s, i)).Take(12))
+                    {
+                        var chip = new Button { Text = name, FontSize = 12, MinimumHeightRequest = 28, Padding = new Thickness(10, 2), Margin = new Thickness(0, 0, 6, 6), CornerRadius = 14, BorderWidth = 1, BorderColor = Line, BackgroundColor = Pale, TextColor = Navy };
+                        chip.Clicked += (_, _) => subject.SelectedIndex = index;
+                        matches.Add(chip);
+                    }
+                Classes();
+            }
+            grade.SelectedIndexChanged += (_, _) => Subjects();
+            search.TextChanged += (_, _) => Subjects();
             subject.SelectedIndexChanged += (_, _) => Classes();
             save.Clicked += async (_, _) => await Act(async () =>
             {

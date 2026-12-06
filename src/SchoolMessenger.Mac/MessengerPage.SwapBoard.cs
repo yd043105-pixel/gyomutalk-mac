@@ -49,6 +49,8 @@ public sealed partial class MessengerPage
         public DateTime Week;
         public bool All, Assume, Busy, Marking;
         public string Reason = "";
+        // Other teachers' lessons 교체 도우미 empties with the teacher's own, sent with the request.
+        public TimetablePosition[]? Vacated;
         public string? RequestId;
         public string[] Dependencies = [];
         public readonly List<(TimetableSwapOption Option, string Label)> Moves = [];
@@ -465,8 +467,8 @@ public sealed partial class MessengerPage
             _ = Act(async () => { if (state.Pick?.Position != slot.Position) await PickLesson(slot); if (state.Pick?.Position == slot.Position) await Picker(slot); });
         }
 
-        // 교체 도우미: the teacher says which periods to empty; the server finds whole requests that keep every rule, same-day
-        // trades first. With a wish and AI allowed, the AI puts those requests in the order that suits it. The chosen one
+        // 교체 도우미: the teacher says which periods to empty, theirs and any colleagues' (a trip together); the Mac finds whole
+        // requests that keep every rule, the fewest lessons of other teachers moved first. With a wish and AI allowed, the AI puts those requests in the order that suits it. The chosen one
         // lands on the board as ordinary changes, to be checked and sent as usual.
         async Task Helper()
         {
@@ -475,7 +477,7 @@ public sealed partial class MessengerPage
             var help = DesktopPage("교체 도우미"); var frame = (Grid)help.Content;
             var stack = new VerticalStackLayout { Padding = new Thickness(28, 18), Spacing = 10, MaximumWidthRequest = 760 }; frame.Add(new ScrollView { Content = stack }, 0, 1);
             stack.Add(Text("교체 도우미", 22, true));
-            var intro = Text("비울 시간을 고르면 겹침·수업 불가 시간·지난 수업을 지키는 교체안을 찾습니다. 같은 날 교체를 먼저 보여 줍니다.", 13); intro.TextColor = Muted; stack.Add(intro);
+            var intro = Text("비울 시간을 고르면 겹침·수업 불가 시간·지난 수업을 지키는 교체안을 찾습니다. 다른 선생님 수업을 가장 적게 옮기는 안부터 보여 줍니다.", 13); intro.TextColor = Muted; stack.Add(intro);
             var form = new VerticalStackLayout { Spacing = 8 };
             form.Add(Text("비울 날짜와 교시", 13, true));
             var date = new DatePicker { ClassId = "school-field", Format = "yyyy.MM.dd", Date = DateTime.ParseExact(first, "yyyy-MM-dd", CultureInfo.InvariantCulture), VerticalOptions = LayoutOptions.Center, AutomationId = "mac-helper-date" };
@@ -484,6 +486,35 @@ public sealed partial class MessengerPage
             row.Add(new Border { Content = date, Margin = new Thickness(0, 0, 12, 0), StrokeThickness = 0 });
             for (var i = 0; i < periods.Length; i++) row.Add(new HorizontalStackLayout { Spacing = 2, Margin = new Thickness(0, 0, 10, 0), Children = { periods[i], Mid(Text((i + 1) + "교시", 13)) } });
             form.Add(row);
+            // Folded away until asked for: most teachers empty only their own lessons.
+            var alsoBox = new CheckBox { Color = Blue, VerticalOptions = LayoutOptions.Center, AutomationId = "mac-helper-also" };
+            form.Add(new HorizontalStackLayout { Spacing = 4, Children = { alsoBox, Mid(Text("다른 선생님 수업도 함께 비우기 (함께 출장 등)", 13)) } });
+            var others = new FlexLayout { Wrap = Microsoft.Maui.Layouts.FlexWrap.Wrap, Margin = new Thickness(24, 0, 0, 0), IsVisible = false }; form.Add(others);
+            var chosenOthers = new HashSet<string>(); SwapEngine? helperEngine = null;
+            async Task ListOthers()
+            {
+                var hours = periods.Select((box, i) => (box, i)).Where(x => x.box.IsChecked).Select(x => x.i + 1).ToHashSet();
+                others.Clear(); others.IsVisible = alsoBox.IsChecked;
+                if (!others.IsVisible) return;
+                Label Quiet(string text) { var label = Text(text, 12); label.TextColor = Faint; return label; }
+                if (hours.Count == 0 || date.Date is not { } on) { others.Add(Quiet("비울 교시를 먼저 고르세요.")); return; }
+                try { helperEngine ??= await LocalEngine([], null); }
+                catch (Exception error) when (error is InvalidOperationException or HttpRequestException or TaskCanceledException or JsonException) { others.Add(Quiet(error.Message)); return; }
+                if (helperEngine is null) { others.Add(Quiet("학교 서버를 업데이트하면 다른 선생님 수업도 함께 비울 수 있습니다.")); return; }
+                var day = on.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                var teachers = helperEngine.Lessons.Where(l => l.Key.Date == day && hours.Contains(l.Key.Period) && !helperEngine.Owns(l.Value) && !helperEngine.IsFixed(l.Key))
+                    .GroupBy(l => helperEngine.TeacherOf(l.Value)).OrderBy(g => g.First().Value.TeacherName, StringComparer.Create(KoreanCulture, false)).ToArray();
+                if (teachers.Length == 0) { others.Add(Quiet("고른 시간에 수업이 있는 다른 선생님이 없습니다.")); return; }
+                foreach (var teacher in teachers)
+                {
+                    var box = new CheckBox { Color = Blue, IsChecked = chosenOthers.Contains(teacher.Key), VerticalOptions = LayoutOptions.Center };
+                    box.CheckedChanged += (_, e) => { if (e.Value) chosenOthers.Add(teacher.Key); else chosenOthers.Remove(teacher.Key); };
+                    others.Add(new HorizontalStackLayout { Spacing = 2, Margin = new Thickness(0, 0, 14, 0), Children = { box, Mid(Text($"{teacher.First().Value.TeacherName} ({string.Join(",", teacher.Select(l => l.Key.Period).Distinct().Order())}교시)", 13)) } });
+                }
+            }
+            alsoBox.CheckedChanged += async (_, _) => await ListOthers();
+            date.DateSelected += async (_, _) => await ListOthers();
+            foreach (var box in periods) box.CheckedChanged += async (_, _) => await ListOthers();
             var wish = new Editor { Placeholder = "예: 오후 수업과는 바꾸지 말아 주세요. 3학년 수업은 피해 주세요.", MaxLength = 300, HeightRequest = 64, FontSize = 14, BackgroundColor = Colors.Transparent, AutoSize = EditorAutoSizeOption.Disabled };
             if (MacFeature("ai"))
             {
@@ -508,6 +539,10 @@ public sealed partial class MessengerPage
                 if (!dates.Contains(day)) throw new InvalidOperationException("월요일부터 금요일 사이의 수업일을 고르세요.");
                 var vacate = hours.Select(h => new TimetableTime(day, h)).ToArray();
                 var what = BoardDay(day) + " " + string.Join(", ", hours.Select(h => h + "교시"));
+                var hourSet = hours.ToHashSet();
+                // Only teachers who still teach then: a period unticked since takes theirs away.
+                var also = helperEngine is null || !alsoBox.IsChecked ? [] : chosenOthers.Where(key => helperEngine.Lessons.Any(l => l.Key.Date == day && hourSet.Contains(l.Key.Period) && helperEngine.TeacherOf(l.Value) == key)).ToArray();
+                TimetablePosition[] vacated = []; var alsoNames = ""; var counted = false;
                 find.IsEnabled = false; find.Text = "찾는 중…";
                 try
                 {
@@ -516,12 +551,16 @@ public sealed partial class MessengerPage
                     if (await LocalEngine([], null) is { } local)
                     {
                         if (!local.Data.Dates.Contains(day)) throw new InvalidOperationException("교체 도우미는 이번 주부터 2주 뒤까지의 수업일에 씁니다.");
-                        var result = await Task.Run(() => local.Suggest(vacate));
+                        var theirs = local.Lessons.Where(l => l.Key.Date == day && hourSet.Contains(l.Key.Period) && also.Contains(local.TeacherOf(l.Value))).ToArray();
+                        vacated = theirs.Select(l => l.Key).ToArray();
+                        alsoNames = string.Join(", ", theirs.GroupBy(l => local.TeacherOf(l.Value)).Select(g => $"{g.First().Value.TeacherName} {string.Join(",", g.Select(l => l.Key.Period).Distinct().Order())}교시"));
+                        var result = await Task.Run(() => local.Suggest(vacate, also: also)); counted = true;
                         if (result.Problem is { } problem) throw new InvalidOperationException(problem);
                         found = result.Plans; lessons = local.Lessons.ToDictionary(l => l.Key, l => l.Value); marked = local.Data.Unavailable;
                     }
                     else
                     {
+                        if (also.Length > 0) throw new InvalidOperationException("학교 서버를 업데이트하면 다른 선생님 수업도 함께 비울 수 있습니다.");
                         found = (await source.Send("api/timetable/swap-suggestions", new TimetableSuggestionRequest(dates, [], null, vacate))).Deserialize(MobileJson.Default.TimetableSuggestionArray)!;
                         var plan = (await source.Send("api/timetable/swap-plan", new TimetableSwapPlanRequest(dates, [], null))).Deserialize(MobileJson.Default.TimetableSwapPlan)!;
                         lessons = plan.Slots.ToDictionary(s => s.Position, s => s.Lesson); marked = plan.Unavailable ?? [];
@@ -562,7 +601,8 @@ public sealed partial class MessengerPage
                         var idea = found[order[rank]]; var lines = idea.Exchanges.Select(e => Line(e, n => n)).ToArray();
                         var card = new VerticalStackLayout { Spacing = 4 };
                         var top = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Auto) } };
-                        var heading = Text($"교체안 {rank + 1} · {(idea.SameDay ? "같은 날" : Away(idea) ? "다른 주 포함" : "다른 날 포함")} · {idea.Exchanges.Length}쌍", 13, true); heading.VerticalOptions = LayoutOptions.Center; top.Add(heading);
+                        var moved = !counted ? "" : idea.MovedLessons == 0 ? " · 다른 선생님 수업은 그대로" : $" · 다른 선생님 수업 {idea.MovedLessons}개({idea.MovedTeachers}명)";
+                        var heading = Text($"교체안 {rank + 1} · {(idea.SameDay ? "같은 날" : Away(idea) ? "다른 주 포함" : "다른 날 포함")} · {idea.Exchanges.Length}쌍{moved}", 13, true); heading.VerticalOptions = LayoutOptions.Center; top.Add(heading);
                         var use = DesktopButton("이 안으로 바꾸기", null, rank == 0); use.FontSize = 13; use.MinimumHeightRequest = 30; use.Padding = new Thickness(12, 2); use.AutomationId = "mac-helper-use"; top.Add(use, 1);
                         card.Add(top);
                         foreach (var line in lines) { var t = Text(line, 12); t.TextColor = Muted; card.Add(t); }
@@ -581,7 +621,8 @@ public sealed partial class MessengerPage
                                 var replaced = state.Moves.Count;
                                 state.Week = monday; state.Moves.Clear(); state.Assume = false; state.RequestId = null;
                                 state.Moves.Add((new TimetableSwapOption(idea.Exchanges[0].Second, idea.Exchanges), string.Join("\n", lines)));
-                                if (state.Reason.Length == 0) state.Reason = what + " 비움 (교체 도우미)";
+                                state.Vacated = vacated.Length > 0 ? vacated : null;
+                                if (state.Reason.Length == 0) state.Reason = what + " 비움" + (alsoNames.Length > 0 ? " · 함께 비움: " + alsoNames : "") + " (교체 도우미)";
                                 if (Navigation.NavigationStack.LastOrDefault() == help) await Navigation.PopAsync();
                                 await Act(Load);
                                 status.Text = "교체안을 표에 반영했습니다. 바뀐 칸을 확인하고 ‘교체 신청 제출’을 누르세요." + (replaced > 0 ? " 표에서 바꾸던 내용은 지웠습니다." : "") + (Away(idea) ? " 다른 주 칸은 ‘›’로 넘겨 확인하세요." : "");
@@ -589,7 +630,7 @@ public sealed partial class MessengerPage
                             catch (Exception error) when (error is InvalidOperationException or HttpRequestException or TaskCanceledException or JsonException) { note.Text = error.Message; }
                         };
                     }
-                    if (note.Text.Length == 0) note.Text = $"{what}{SchoolMessenger.Desktop.Josa.Eul(what)} 비우는 교체안 {found.Length}개를 찾았습니다." + (said is { Length: > 0 } ? " AI가 요청에 맞게 순서를 정했습니다." : " 같은 날 교체를 먼저 보여 줍니다.");
+                    if (note.Text.Length == 0) note.Text = $"{what}{SchoolMessenger.Desktop.Josa.Eul(what)} 비우는 교체안 {found.Length}개를 찾았습니다." + (said is { Length: > 0 } ? " AI가 요청에 맞게 순서를 정했습니다." : counted ? " 다른 선생님 수업을 가장 적게 옮기는 안부터 보여 줍니다." : " 같은 날 교체를 먼저 보여 줍니다.");
                 }
                 finally { find.IsEnabled = true; find.Text = "교체안 찾기"; }
             }
@@ -784,8 +825,8 @@ public sealed partial class MessengerPage
             submit.Clicked += async (_, _) => await Act(async () =>
             {
                 state.RequestId ??= MacScheduleId();
-                await source.Send("api/timetable/swaps", new TimetableSwapCreate(state.RequestId, state.Plan!.Revision, state.Exchanges!, state.Dependencies, state.Reason));
-                state.Moves.Clear(); state.RequestId = null; state.Reason = "";
+                await source.Send("api/timetable/swaps", new TimetableSwapCreate(state.RequestId, state.Plan!.Revision, state.Exchanges!, state.Dependencies, state.Reason, state.Vacated));
+                state.Moves.Clear(); state.RequestId = null; state.Reason = ""; state.Vacated = null;
                 await Load();
                 status.Text = "교체 신청을 접수했습니다. 시간표 담당자가 승인하면 시간표에 반영되고 관련 선생님께 알림이 갑니다.";
             });

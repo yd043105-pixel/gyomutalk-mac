@@ -126,7 +126,7 @@ public sealed partial class MessengerPage
         }
         // Weekly times (creative activities) that only the timetable manager trades. A server without them shows no button.
         if (manager && setup.TryGetProperty("fixedTimes", out var fixedTimes) && fixedTimes.ValueKind == JsonValueKind.Array)
-            ui.Add("교체하지 않는 시간", () => MacFixedTimes(source, setup));
+            ui.Add(setup.TryGetProperty("keptSubjects", out _) ? "교체하지 않는 과목·시간" : "교체하지 않는 시간", () => MacFixedTimes(source, setup));
         if (manager)
         {
             // The board already checked every rule, so a request can be approved and published without a NEIS file.
