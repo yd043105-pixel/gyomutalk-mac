@@ -90,7 +90,9 @@ public sealed partial class MessengerPage
         Button Tool(string label,string id){var b=DesktopButton(label);SubtleButton(b);b.AutomationId=id;tools.Add(b);return b;}
         var pin=Tool("위에 고정","mac-chat-pin");var mute=Tool("알림 끄기","mac-chat-mute");var rename=Tool("이름 바꾸기","mac-chat-rename");var leave=Tool("나가기","mac-chat-leave");leave.TextColor=Danger;
         pane.Add(head);var headRule=Rule();headRule.VerticalOptions=LayoutOptions.End;pane.Add(headRule);
-        var lines=new VerticalStackLayout{Spacing=10,Padding=new Thickness(24,12)};var scroll=new ScrollView{Content=lines};pane.Add(scroll,0,1);
+        // The side room is on the scroll view, not padding inside it: on the Mac a padded stack in a scroll view loses its right side,
+        // and my own lines touched the window edge.
+        var lines=new VerticalStackLayout{Spacing=10,Padding=new Thickness(0,12)};var scroll=new ScrollView{Content=lines,Margin=new Thickness(24,0)};pane.Add(scroll,0,1);
         var feedbackLine=Text("",12);feedbackLine.TextColor=Muted;feedbackLine.IsVisible=false;
         feedbackLine.PropertyChanged+=(_,e)=>{if(e.PropertyName==nameof(Label.Text))feedbackLine.IsVisible=!string.IsNullOrEmpty(feedbackLine.Text);};
         var chips=new FlexLayout{Wrap=Microsoft.Maui.Layouts.FlexWrap.Wrap,Direction=Microsoft.Maui.Layouts.FlexDirection.Row};

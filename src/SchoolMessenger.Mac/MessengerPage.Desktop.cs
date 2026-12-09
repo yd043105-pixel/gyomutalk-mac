@@ -275,7 +275,7 @@ public sealed partial class MessengerPage
         sort.Clicked+=(_,_)=>{onlineFirst=!onlineFirst;Show();};
         search.TextChanged+=(_,_)=>Show();Chips();Show();await Navigation.PushAsync(page);
     }
-    async Task MacCompose(string? recipient=null, string[]? selectedIds=null, bool pickFiles=false, string? draftId=null, string? subject=null)
+    async Task MacCompose(string? recipient=null, string[]? selectedIds=null, bool pickFiles=false, string? draftId=null, string? subject=null, string? body=null)
     {
         var source=api!;var version=epoch;var people=await source.Get("api/users");if(!Current(source,version))return;
         var me=source.Session.GetProperty("user").GetProperty("id").GetString()!;
@@ -287,6 +287,8 @@ public sealed partial class MessengerPage
         var everyone=people.EnumerateArray().ToArray();
         var directory=everyone.ToDictionary(p=>p.GetProperty("id").GetString()!,p=>p.GetProperty("name").GetString()+" · "+p.GetProperty("department").GetString());
         void Pick(string id){if(!recipients.Contains(id))recipients.Add(id);}
+        // 전체 회신 leaves out staff who have left since; elsewhere a missing account is an error to fix first.
+        if (body is not null) selectedIds = selectedIds?.Where(directory.ContainsKey).ToArray();
         if (selectedIds is not null)
         {
             if (selectedIds.Any(id => !directory.ContainsKey(id)))
@@ -364,6 +366,7 @@ public sealed partial class MessengerPage
         var draft=draftId??Guid.NewGuid().ToString("N");
         var send=DesktopButton("보내기",null,true);send.AutomationId="mac-send";send.MinimumWidthRequest=112;send.HorizontalOptions=LayoutOptions.End;
         if(subject is not null)title.Text=subject;
+        if(body is not null){text.Text=body;text.CursorPosition=0;}
         // Command-Return sends, as 보내기 does; the Mac menu bar lists it under 메시지 while this page is open.
         var sendItem=new MenuFlyoutItem{Text="보내기"};sendItem.KeyboardAccelerators.Add(new KeyboardAccelerator{Modifiers=KeyboardAcceleratorModifiers.Cmd,Key="\r"});
         sendItem.Clicked+=(_,_)=>{if(send.IsEnabled)send.SendClicked();};
@@ -633,28 +636,87 @@ public sealed partial class MessengerPage
         var who=new VerticalStackLayout{Spacing=1,VerticalOptions=LayoutOptions.Center};who.Add(Text(senderName,13,true));
         var metadata=Text(Date(message.GetProperty("createdAt").GetInt64()),11);metadata.TextColor=Muted;who.Add(metadata);meta.Add(who,1);
         var receipts=value.GetProperty("recipients").EnumerateArray().ToArray();
+        var me=source.Session.GetProperty("user").GetProperty("id").GetString();var mine=Field(message,"senderId")==me;
+        var read=receipts.Count(r=>r.TryGetProperty("readAt",out var at)&&at.ValueKind==JsonValueKind.Number);
+        // The sender's read count and the others' "수신 N명" open the same panel: who read it when, or only the names.
+        var opener=new Border{BackgroundColor=mine?Pale:Colors.Transparent,StrokeThickness=0,StrokeShape=new RoundRectangle{CornerRadius=14},Padding=new Thickness(11,4),VerticalOptions=LayoutOptions.Center,AutomationId="mac-message-receipts"};
+        var openerText=Text(mine?"확인 "+read+"/"+receipts.Length+" ▾":"수신 "+receipts.Length+"명 ▾",11,true);openerText.TextColor=mine?Blue:Muted;opener.Content=openerText;
+        ToolTipProperties.SetText(opener,mine?"누가 읽었는지 보기":"함께 받은 사람 보기");
+        if(receipts.Length>0)meta.Add(opener,2);
+        stack.Children.Insert(1,meta);stack.Children.Insert(2,Rule());
+        // Attachments leave the scrolling text for a fixed strip under it; many files scroll in the strip.
+        var attached=stack.Children.Where(c=>c is Button||c is Label{Text:{} note}&&note.StartsWith("첨부는 전송일부터",StringComparison.Ordinal)).ToArray();
+        var fileStack=new VerticalStackLayout{Spacing=8};
+        foreach(var child in attached)
+        {
+            stack.Children.Remove(child);
+            if(child is Button file){file.BackgroundColor=Surface;file.BorderColor=Line;file.BorderWidth=1;file.CornerRadius=(int)Radius;file.TextColor=Navy;file.FontSize=15;file.Padding=new Thickness(14,8);file.HorizontalOptions=LayoutOptions.Start;}
+            else if(child is Label hint)hint.TextColor=Faint;
+            fileStack.Add(child);
+        }
+        var grid=new Grid{RowDefinitions={new(GridLength.Star),new(GridLength.Auto),new(GridLength.Auto)},BackgroundColor=Surface};grid.Add(scroll);
+        if(attached.Any(c=>c is Button))
+        {
+            var header=Text("첨부파일",11);header.TextColor=Muted;
+            var strip=new VerticalStackLayout{Spacing=8,Padding=new Thickness(32,10,32,12),AutomationId="mac-message-attachments",Children={header,new ScrollView{Content=fileStack,MaximumHeightRequest=168}}};
+            grid.Add(strip,0,1);grid.Add(Rule(),0,1);
+        }
         if(receipts.Length>0)
         {
-            var read=receipts.Count(r=>r.TryGetProperty("readAt",out var at)&&at.ValueKind==JsonValueKind.Number);
-            var pillText=Text("확인 "+read+"/"+receipts.Length,11,true);pillText.TextColor=Blue;
-            meta.Add(new Border{Content=pillText,BackgroundColor=Pale,StrokeThickness=0,StrokeShape=new RoundRectangle{CornerRadius=14},Padding=new Thickness(11,4),VerticalOptions=LayoutOptions.Center},2);
+            var panel=new Border{BackgroundColor=Surface,Stroke=Line,StrokeThickness=1,StrokeShape=new RoundRectangle{CornerRadius=12},Padding=new Thickness(16,12,12,12),WidthRequest=330,
+                HorizontalOptions=LayoutOptions.End,VerticalOptions=LayoutOptions.Start,Margin=new Thickness(0,112,32,0),AutomationId="mac-receipt-panel"};
+            var shade=new BoxView{Color=Colors.Transparent};var layer=new Grid{IsVisible=false,Children={shade,panel}};
+            void Close()=>layer.IsVisible=false;
+            shade.GestureRecognizers.Add(new TapGestureRecognizer{Command=new Command(Close)});
+            var filter="all";var rows=new VerticalStackLayout();var empty=Text("",12);empty.TextColor=Muted;var tabs=new HorizontalStackLayout{Spacing=4};
+            Button[] tabButtons=[];
+            void Show()
+            {
+                rows.Clear();
+                var shown=mine?receipts.Where(r=>filter switch{"read"=>At(r) is not null,"unread"=>At(r) is null,_=>true}).OrderBy(r=>At(r) is not null).ThenBy(r=>At(r)).ThenBy(r=>Field(r,"name"),StringComparer.CurrentCulture)
+                    :receipts.OrderBy(r=>Field(r,"name"),StringComparer.CurrentCulture);
+                foreach(var r in shown)
+                {
+                    var line=new Grid{ColumnDefinitions={new(GridLength.Star),new(GridLength.Auto)},HeightRequest=30};
+                    var name=new Label{FontSize=13,VerticalOptions=LayoutOptions.Center,LineBreakMode=LineBreakMode.TailTruncation,FormattedText=new FormattedString{Spans={new Span{Text=Field(r,"name"),FontAttributes=FontAttributes.Bold,TextColor=Navy},new Span{Text="  "+Field(r,"department"),FontSize=12,TextColor=Muted}}}};
+                    line.Add(name);
+                    if(mine){var state=Text(At(r) is{} t?Date(t)+" 확인":"미확인",12);state.TextColor=At(r) is null?Faint:Blue;state.VerticalOptions=LayoutOptions.Center;state.Margin=new Thickness(10,0,0,0);line.Add(state,1);}
+                    rows.Add(line);
+                }
+                empty.Text=filter=="read"?"아직 아무도 확인하지 않았습니다.":"모두 확인했습니다.";empty.IsVisible=rows.Count==0;
+                foreach(var tab in tabButtons){var on=tab.ClassId==filter;tab.TextColor=on?Blue:Muted;tab.FontAttributes=on?FontAttributes.Bold:FontAttributes.None;}
+            }
+            Button Tab(string id,string label){var tab=new Button{Text=label,ClassId=id,FontSize=12,BackgroundColor=Colors.Transparent,BorderWidth=0,Padding=new Thickness(6,2),AutomationId="mac-receipt-"+id};tab.Clicked+=(_,_)=>{filter=id;Show();};return tab;}
+            tabButtons=[Tab("all","전체 "+receipts.Length),Tab("read","확인 "+read),Tab("unread","미확인 "+(receipts.Length-read))];
+            foreach(var tab in tabButtons)tabs.Add(tab);
+            var close=new Button{Text="✕",FontSize=12,BackgroundColor=Colors.Transparent,BorderWidth=0,TextColor=Muted,Padding=new Thickness(8,4),HorizontalOptions=LayoutOptions.End,AutomationId="mac-receipt-close"};close.Clicked+=(_,_)=>Close();ToolTipProperties.SetText(close,"닫기");
+            var top=new Grid{ColumnDefinitions={new(GridLength.Star),new(GridLength.Auto)}};var title=Text(mine?"수신자 확인 현황":"받은 사람 "+receipts.Length+"명",14,true);title.VerticalOptions=LayoutOptions.Center;top.Add(title);top.Add(close,1);
+            var body=new VerticalStackLayout{Spacing=6,Children={top}};if(mine)body.Add(tabs);body.Add(empty);body.Add(new ScrollView{Content=rows,MaximumHeightRequest=330});panel.Content=body;
+            opener.GestureRecognizers.Add(new TapGestureRecognizer{Command=new Command(()=>{if(layer.IsVisible){Close();return;}filter="all";Show();layer.IsVisible=true;})});
+            grid.Add(layer);Grid.SetRowSpan(layer,3);
         }
-        stack.Children.Insert(1,meta);stack.Children.Insert(2,Rule());
-        foreach(var child in stack.Children)
-        {
-            if(child is Button file){file.BackgroundColor=Surface;file.BorderColor=Line;file.BorderWidth=1;file.CornerRadius=(int)Radius;file.TextColor=Navy;file.FontSize=15;file.Padding=new Thickness(14,8);file.HorizontalOptions=LayoutOptions.Start;}
-            else if(child is Label{Text:{} note} hint&&note.StartsWith("첨부는 전송일부터",StringComparison.Ordinal))hint.TextColor=Faint;
-        }
-        var grid=new Grid{RowDefinitions={new(GridLength.Star),new(GridLength.Auto)},BackgroundColor=Surface};grid.Add(scroll);
         var sender=message.GetProperty("senderId").GetString();
-        var reply=DesktopButton("답장",()=>MacCompose(sender,subject:SchoolMessenger.Shared.MessageText.ReplyTitle(Field(message,"title"))),true);reply.Margin=new Thickness(24,12);reply.MinimumWidthRequest=100;reply.HorizontalOptions=LayoutOptions.End;
+        // A reply opens with the message it answers below, under who sent it; 전체 회신 also goes to everyone it went to.
+        var subject=SchoolMessenger.Shared.MessageText.ReplyTitle(Field(message,"title"));
+        var original=Field(message,"body");
+        var quote=string.IsNullOrEmpty(original)?"":string.Join("\n","","","---------- 원래 메시지 ----------","보낸 사람: "+senderName,
+            "보낸 시각: "+DateTimeOffset.FromUnixTimeMilliseconds(message.GetProperty("createdAt").GetInt64()).ToOffset(TimeSpan.FromHours(9)).ToString("yyyy.MM.dd HH:mm",System.Globalization.CultureInfo.InvariantCulture),"제목: "+Field(message,"title"),"","")+original;
+        var reply=DesktopButton("답장",()=>MacCompose(sender,subject:subject,body:quote),true);reply.Margin=new Thickness(24,12);reply.MinimumWidthRequest=100;reply.HorizontalOptions=LayoutOptions.End;
         // 삭제 takes it out of this teacher's own mailbox only, next to 답장 as on Windows.
         var remove=DesktopButton("삭제",()=>MacDelete(source,message.GetProperty("id").GetString()!));remove.AutomationId="mac-message-delete";remove.TextColor=Danger;remove.BorderColor=DangerLine;
-        reply.Margin=new Thickness(0);var actions=new HorizontalStackLayout{Spacing=8,Margin=new Thickness(24,12),HorizontalOptions=LayoutOptions.End,Children={remove,reply}};
-        grid.Add(actions,0,1);grid.Add(Rule(),0,1);
-        if(Field(value,"submissionRequestId") is{} requestId){var collect=DesktopButton("파일 제출 현황",()=>MacWork("submission-requests",requestId));collect.AutomationId="mac-open-submission";collect.Margin=new Thickness(24,12);collect.HorizontalOptions=LayoutOptions.Start;grid.Add(collect,0,1);}
+        var everyone=receipts.Select(r=>r.GetProperty("id").GetString()!).Prepend(sender!).Where(id=>id!=me).Distinct().ToArray();
+        var replyAll=DesktopButton("전체 회신",async()=>
+        {
+            if(everyone.Length==0){await page.DisplayAlertAsync("전체 회신","함께 받은 사람이 없습니다. ‘답장’을 쓰세요.","확인");return;}
+            if(everyone.Length>10&&!await page.DisplayAlertAsync("전체 회신",$"전체 회신은 {everyone.Length}명에게 갑니다. 계속할까요?","계속","취소"))return;
+            await MacCompose(selectedIds:everyone,subject:subject,body:quote);
+        });replyAll.AutomationId="mac-message-reply-all";ToolTipProperties.SetText(replyAll,"보낸 사람과 함께 받은 사람 모두에게 원문을 붙여 답장합니다");
+        reply.Margin=new Thickness(0);var actions=new HorizontalStackLayout{Spacing=8,Margin=new Thickness(24,12),HorizontalOptions=LayoutOptions.End,Children={remove,replyAll,reply}};
+        grid.Add(actions,0,2);grid.Add(Rule(),0,2);
+        if(Field(value,"submissionRequestId") is{} requestId){var collect=DesktopButton("파일 제출 현황",()=>MacWork("submission-requests",requestId));collect.AutomationId="mac-open-submission";collect.Margin=new Thickness(24,12);collect.HorizontalOptions=LayoutOptions.Start;grid.Add(collect,0,2);}
         page.Content=grid;page.AutomationId="mac-message-reader";
     }
+    static long? At(JsonElement receipt)=>receipt.TryGetProperty("readAt",out var at)&&at.ValueKind==JsonValueKind.Number?at.GetInt64():null;
     // A homeroom teacher's class after the name, small and grey: 김교사 (3-1).
     View WithClass(Button name,string? homeroom)
     {

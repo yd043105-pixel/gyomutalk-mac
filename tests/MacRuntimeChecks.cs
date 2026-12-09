@@ -275,6 +275,8 @@ internal static class MacRuntimeChecks
             Check(sent.GetProperty("recipientCount").GetInt32()==1,"Native composer sends through authenticated server with one selected recipient");
             await Page.MacVerifyDetail(sent.GetProperty("id").GetString()!);
             Check(Page.MacVerifyReader?.Content is Grid details&&details.RowDefinitions.Count==2&&details.Children.OfType<HorizontalStackLayout>().Any(f=>Microsoft.Maui.Controls.Grid.GetRow(f)==1&&f.Children.OfType<Button>().Any(b=>b.Text=="답장")&&f.Children.OfType<Button>().Any(b=>b.AutomationId=="mac-message-delete")),"Reply and delete remain in fixed footer outside the message scroll area");
+            Check(Views(Page.MacVerifyReader!).OfType<Button>().Any(b=>b.AutomationId=="mac-message-reply-all"&&b.Text=="전체 회신")&&Views(Page.MacVerifyReader!).OfType<Border>().Any(b=>b.AutomationId=="mac-message-receipts"&&b.Content is Label{Text:{} count}&&count.StartsWith("확인 ",StringComparison.Ordinal)&&count.EndsWith("/1 ▾",StringComparison.Ordinal))
+                &&Views(Page.MacVerifyReader!).OfType<Border>().Any(b=>b.AutomationId=="mac-receipt-panel"&&b.Parent is Grid{IsVisible:false}),"Reader offers 전체 회신, and the sender's read count opens a closed receipt panel");
             await Capture("mac-message-detail.png");
             var sentId=sent.GetProperty("id").GetString()!;var archive=await Page.MacVerifyArchive();
             Check(archive.Load(sentId)?.GetProperty("message").GetProperty("title").GetString()=="Mac 네이티브 전송 검증","The sent title is available from the Mac copy after server cleanup");
@@ -351,6 +353,9 @@ internal static class MacRuntimeChecks
             Check(FlyoutBase.GetContextFlyout(picture) is MenuFlyout pictureMenu&&pictureMenu.OfType<MenuFlyoutItem>().Any(i=>i.Text=="사진 복사")&&pictureMenu.OfType<MenuFlyoutItem>().Any(i=>i.Text.StartsWith("다른 이름으로 저장",StringComparison.Ordinal)),"Right-click on a chat picture downloads and copies it");
             var keptPicture=await Page.MacVerifySavePicture(new(pictureId,"화면 확인.png",1,true));
             Check(keptPicture is not null&&new FileInfo(keptPicture).Length>0,"A chat picture is saved from the copy on this Mac, after the server's 30 days too");if(keptPicture is not null)File.Delete(keptPicture);File.Delete(picturePath);
+            var talkScroll=line.OfType<ScrollView>().Last(s=>Views(s).Contains(picture));double pictureEdge=picture.Width;
+            for(Element? at=picture;at is VisualElement shown&&at!=talkScroll;at=at.Parent)pictureEdge+=shown.X;
+            Check(pictureEdge<=talkScroll.Width+0.5&&talkScroll.Width<=Page.MacVerifyContent!.Width-40,$"My chat lines keep a margin from the window's right edge ({pictureEdge:0}/{talkScroll.Width:0})");
             await Capture("mac-chat.png");
             // Esc goes back from an opened page, and asks first when something typed would be lost.
             await Page.MacVerifyPeople();await Wait(()=>Page.Navigation.NavigationStack.Count>1);var opened=(ContentPage)Page.Navigation.NavigationStack[^1];
