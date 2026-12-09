@@ -52,7 +52,7 @@ public sealed partial class MessengerPage
             options.WebSocketConfiguration=socket=>socket.RemoteCertificateValidationCallback=(_,certificate,_,errors)=>CertificatePins.Validate(source.Address,certificate,errors);
         }).WithAutomaticReconnect().Build();
         desktopHub=hub;WatchMacHub(hub,source);
-        hub.On<JsonElement>("NewMessage",message=>MainThread.BeginInvokeOnMainThread(()=>{if(desktopOwner!=source)return;desktopStatus.Text="새 메시지가 도착했습니다";_=SynchronizeDesktopArchive(source);_=MacQuietly(()=>MacNotifyUnread(source,"message",null));}));
+        hub.On<JsonElement>("NewMessage",message=>MainThread.BeginInvokeOnMainThread(()=>{if(desktopOwner!=source)return;desktopStatus.Text="새 메시지가 도착했습니다";_=SynchronizeDesktopArchive(source);_=MacQuietly(()=>MacNotifyUnread(source,"message",null));_=MacQuietly(()=>MacCountWaiting(source));}));
         // Deleted on another of this teacher's computers, or someone read what this teacher sent.
         hub.On<JsonElement>("MessageDeleted",id=>MainThread.BeginInvokeOnMainThread(()=>{if(desktopOwner==source&&desktopArchive?.Owner==source&&id.ValueKind==JsonValueKind.String)try{desktopArchive.Remove(id.GetString()!);}catch(Exception error)when(error is IOException or UnauthorizedAccessException or InvalidOperationException){}}));
         hub.On<JsonElement>("MessageRead",resource=>MainThread.BeginInvokeOnMainThread(()=>{if(desktopOwner==source&&resource.ValueKind==JsonValueKind.String)_=MacQuietly(()=>MacNotifyRead(source,resource.GetString()!));}));
@@ -60,9 +60,9 @@ public sealed partial class MessengerPage
         hub.On<string>("SessionEnded",reason=>MainThread.BeginInvokeOnMainThread(()=>{if(desktopOwner==source)source.End(reason);}));
         hub.On("TimetableAvailabilityChanged",()=>MainThread.InvokeOnMainThreadAsync(()=>desktopOwner==source?RefreshDesktopTimetable(source):Task.CompletedTask));
         hub.Reconnecting+=_=>{MainThread.BeginInvokeOnMainThread(()=>desktopStatus.Text="다시 연결 중");return Task.CompletedTask;};
-        hub.Reconnected+=connection=>{MainThread.BeginInvokeOnMainThread(()=>{desktopStatus.Text="온라인";_=SynchronizeDesktopArchive(source);_=RefreshDesktopTimetable(source);});return Task.CompletedTask;};
+        hub.Reconnected+=connection=>{MainThread.BeginInvokeOnMainThread(()=>{desktopStatus.Text="온라인";_=SynchronizeDesktopArchive(source);_=RefreshDesktopTimetable(source);_=MacQuietly(async()=>{await MacCountUnread(source);await MacCountWaiting(source);});});return Task.CompletedTask;};
         hub.Closed+=_=>{MainThread.BeginInvokeOnMainThread(()=>{if(desktopHub==hub){desktopHub=null;desktopStatus.Text="연결 끊김 · 받은함 새로고침";}});return Task.CompletedTask;};
-        try{await hub.StartAsync();if(desktopOwner==source){desktopStatus.Text=source.StorageWarning??"온라인";_=SynchronizeDesktopArchive(source);_=MacQuietly(async()=>{await MacCountUnread(source);await MacRemindSwaps(source);});}}
+        try{await hub.StartAsync();if(desktopOwner==source){desktopStatus.Text=source.StorageWarning??"온라인";_=SynchronizeDesktopArchive(source);_=MacQuietly(async()=>{await MacCountUnread(source);await MacCountWaiting(source);await MacRemindSwaps(source);});}}
         catch(Exception error)when(error is HttpRequestException or InvalidOperationException or OperationCanceledException)
         {if(desktopHub==hub){desktopHub=null;desktopStatus.Text="실시간 연결 실패 · 받은함으로 재시도";}await hub.DisposeAsync();}
     }

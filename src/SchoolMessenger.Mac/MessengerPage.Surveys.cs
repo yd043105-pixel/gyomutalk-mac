@@ -90,7 +90,7 @@ public sealed partial class MessengerPage
                     var answer=DesktopButton(anonymous?"익명으로 제출":answered?"응답 수정":"응답 저장",async()=>
                     {
                         if(anonymous&&!await DisplayAlertAsync("익명 설문","제출한 답은 고칠 수 없습니다. 제출할까요?","제출","취소"))return;
-                        await MacSend(source,$"api/surveys/{id}/answers",new JsonObject{["answers"]=new JsonArray(fields.Select(f=>(JsonNode?)JsonValue.Create(f())).ToArray())});
+                        await MacSend(source,$"api/surveys/{id}/answers",new JsonObject{["answers"]=new JsonArray(fields.Select(f=>(JsonNode?)JsonValue.Create(f())).ToArray())});_=MacQuietly(()=>MacCountWaiting(source));
                         await Show(id);feedback.Text=anonymous?"익명으로 제출했습니다.":"응답을 저장했습니다. 마감 전에는 수정할 수 있습니다.";
                     },true);
                     answer.AutomationId="mac-survey-answer";answer.HorizontalOptions=LayoutOptions.Start;answer.IsEnabled=canAnswer;answer.Margin=new Thickness(0,8,0,0);stack.Add(answer);

@@ -50,6 +50,8 @@ public sealed partial class MessengerPage
     internal async Task MacVerifySettings(){homeTab="account";await Home();}
     internal (int Mail,int Chat) MacVerifyUnread=>(macUnreadMail,macUnreadChat);
     internal Task MacVerifyCount()=>MacCountUnread(api!);
+    internal (int Work,int Survey) MacVerifyWaiting=>(macWaitingWork,macWaitingSurvey);
+    internal Task MacVerifyCountWaiting()=>MacCountWaiting(api!);
     internal bool MacVerifyRail(string key)=>desktopMenu.TryGetValue(key,out var b)&&b.IsVisible;
     internal static bool MacVerifyCompact{set=>MacCompactRoster=value;}
     internal async Task MacVerifyLogout(){var source=api!;await source.Logout();source.Dispose();api=null;Login();}
@@ -274,7 +276,7 @@ internal static class MacRuntimeChecks
             var rows=await Page.MacVerifyApi.Get("api/messages?box=sent&offset=0");var sent=rows.EnumerateArray().Single(r=>!previousIds.Contains(r.GetProperty("id").GetString()));
             Check(sent.GetProperty("recipientCount").GetInt32()==1,"Native composer sends through authenticated server with one selected recipient");
             await Page.MacVerifyDetail(sent.GetProperty("id").GetString()!);
-            Check(Page.MacVerifyReader?.Content is Grid details&&details.RowDefinitions.Count==2&&details.Children.OfType<HorizontalStackLayout>().Any(f=>Microsoft.Maui.Controls.Grid.GetRow(f)==1&&f.Children.OfType<Button>().Any(b=>b.Text=="답장")&&f.Children.OfType<Button>().Any(b=>b.AutomationId=="mac-message-delete")),"Reply and delete remain in fixed footer outside the message scroll area");
+            Check(Page.MacVerifyReader?.Content is Grid details&&details.RowDefinitions.Count==3&&details.Children.OfType<HorizontalStackLayout>().Any(f=>Microsoft.Maui.Controls.Grid.GetRow(f)==2&&f.Children.OfType<Button>().Any(b=>b.Text=="답장")&&f.Children.OfType<Button>().Any(b=>b.AutomationId=="mac-message-delete")),"Reply and delete remain in fixed footer outside the message scroll area");
             Check(Views(Page.MacVerifyReader!).OfType<Button>().Any(b=>b.AutomationId=="mac-message-reply-all"&&b.Text=="전체 회신")&&Views(Page.MacVerifyReader!).OfType<Border>().Any(b=>b.AutomationId=="mac-message-receipts"&&b.Content is Label{Text:{} count}&&count.StartsWith("확인 ",StringComparison.Ordinal)&&count.EndsWith("/1 ▾",StringComparison.Ordinal))
                 &&Views(Page.MacVerifyReader!).OfType<Border>().Any(b=>b.AutomationId=="mac-receipt-panel"&&b.Parent is Grid{IsVisible:false}),"Reader offers 전체 회신, and the sender's read count opens a closed receipt panel");
             await Capture("mac-message-detail.png");
@@ -372,9 +374,18 @@ internal static class MacRuntimeChecks
             {
                 await colleague.Login("mac.work.2",password,false);
                 await colleague.Send("api/messages",content:Json(new JsonObject{["clientId"]=Guid.NewGuid().ToString(),["title"]="Mac 알림 검증",["body"]="안 읽은 개수를 확인합니다.",["recipientIds"]=new JsonArray((JsonNode?)JsonValue.Create(admin.Session.GetProperty("user").GetProperty("id").GetString())),["attachmentIds"]=new JsonArray(),["all"]=false}));
+                // A file asked for and a survey: the 할 일 and 설문 icons count them too.
+                var me=admin.Session.GetProperty("user").GetProperty("id").GetString();var due=DateTimeOffset.UtcNow.AddDays(3).ToUnixTimeMilliseconds();
+                await colleague.Send("api/messages",content:Json(new JsonObject{["clientId"]=Guid.NewGuid().ToString(),["title"]="Mac 제출 요청 검증",["body"]="가상 파일을 내 주세요.",["recipientIds"]=new JsonArray((JsonNode?)JsonValue.Create(me)),["attachmentIds"]=new JsonArray(),["all"]=false,["submissionDeadline"]=due}));
+                await colleague.Send("api/surveys",content:Json(new JsonObject{["title"]="Mac 숫자 설문",["description"]="",["deadline"]=due,["all"]=false,["targetIds"]=new JsonArray((JsonNode?)JsonValue.Create(me)),
+                    ["questions"]=new JsonArray(new JsonObject{["text"]="참석",["kind"]="choice",["required"]=true,["options"]=new JsonArray((JsonNode?)"예",(JsonNode?)"아니요")})}));
                 await colleague.Logout();
             }
             for(var i=0;i<100&&Page.MacVerifyUnread.Mail==0;i++){await Page.MacVerifyCount();await Task.Delay(100);}
+            await Page.MacVerifyCountWaiting();
+            Check(Page.MacVerifyWaiting.Work>0&&Page.MacVerifyWaiting.Survey>0&&new[]{"mac-badge-work","mac-badge-survey"}.All(id=>Views(Page.Content).OfType<Border>().Any(b=>b.AutomationId==id&&b.IsVisible)),
+                $"A file asked for and a survey show their counts on the Mac sidebar ({Page.MacVerifyWaiting})");
+            await Capture("mac-badges.png");
             Check(Page.MacVerifyUnread.Mail>0&&Views(Page.Content).OfType<Border>().Any(b=>b.AutomationId=="mac-badge-received"&&b.IsVisible),"A new message shows its count on the Mac sidebar");
             // Surveys: the form, then a sent survey with its results.
             await Page.MacVerifySurveys(true);await Wait(()=>Views(Page.MacVerifyContent!).OfType<Entry>().Any(e=>e.AutomationId=="mac-survey-new-title"));

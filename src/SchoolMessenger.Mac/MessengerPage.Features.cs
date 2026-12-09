@@ -16,7 +16,7 @@ public sealed partial class MessengerPage
     readonly HashSet<long> macKnownTimetables=[];
     readonly HashSet<string> macSwapsNoticed=[];
     bool? macSwapManager;DateTime macSwapRoleAt,macSwapNoticeAt;
-    int macUnreadMail,macUnreadChat;
+    int macUnreadMail,macUnreadChat,macWaitingWork,macWaitingSurvey;
     Func<string,Task>? macChatChanged,macSurveyChanged;
     bool MacFeature(string name)=>!macFeaturesOff.Contains(name);
     static bool MacQuiet{get=>Preferences.Default.Get("mac-quiet",false);set=>Preferences.Default.Set("mac-quiet",value);}
@@ -70,8 +70,10 @@ public sealed partial class MessengerPage
             if(macChatChanged is{} changed)await changed(room);
             if(MacFeature("chat"))await MacNotifyChat(source,room);
         }));
-        hub.On<JsonElement>("SurveyChanged",id=>OnMain(async()=>{if(MacFeature("survey")&&id.ValueKind==JsonValueKind.String)await MacNotifySurvey(source,id.GetString()!);}));
-        hub.On("FeaturesChanged",()=>OnMain(()=>RefreshMacFeatures(source)));
+        hub.On<JsonElement>("SurveyChanged",id=>OnMain(async()=>{await MacCountWaiting(source);if(MacFeature("survey")&&id.ValueKind==JsonValueKind.String)await MacNotifySurvey(source,id.GetString()!);}));
+        // A file handed in or taken back, here or on another of this teacher's computers.
+        hub.On<JsonElement>("SubmissionChanged",_=>OnMain(()=>MacCountWaiting(source)));
+        hub.On("FeaturesChanged",()=>OnMain(async()=>{await RefreshMacFeatures(source);await MacCountWaiting(source);}));
         hub.On<JsonElement,long>("TimetableChanged",(_,_)=>OnMain(()=>MacNotifyTimetable(source)));
     }
     void MacNotify(string title,string body,string target,string? room=null)
@@ -97,6 +99,15 @@ public sealed partial class MessengerPage
         var chat=MacFeature("chat")?rooms.Where(r=>!muted.Contains(RowId(r))&&!MacReading(RowId(r))).Sum(r=>r.GetProperty("unread").GetInt32()):0;
         if(desktopOwner==source){macUnreadMail=mail;macUnreadChat=chat;ShowMacBadges();}
         return rooms;
+    }
+    // Files asked of this teacher and not yet handed in, and surveys waiting for this teacher's answer, while still open.
+    async Task MacCountWaiting(MessengerApi source)
+    {
+        static bool Flag(JsonElement row,string name)=>row.TryGetProperty(name,out var value)&&value.ValueKind==JsonValueKind.True;
+        var me=MacUserKey;
+        var work=MacFeature("tasks")?(await source.Get("api/submission-requests")).EnumerateArray().Count(r=>r.TryGetProperty("ownerId",out var owner)&&owner.GetString()!=me&&!Flag(r,"submitted")&&!Flag(r,"exempt")&&!Flag(r,"closed")):0;
+        var survey=MacFeature("survey")?(await source.Get("api/surveys")).EnumerateArray().Count(s=>Flag(s,"target")&&!Flag(s,"answered")&&!Flag(s,"closed")):0;
+        if(desktopOwner==source){macWaitingWork=work;macWaitingSurvey=survey;ShowMacBadges();}
     }
     async Task MacNotifyUnread(MessengerApi source,string target,string? room,JsonElement[]? rooms=null)
     {

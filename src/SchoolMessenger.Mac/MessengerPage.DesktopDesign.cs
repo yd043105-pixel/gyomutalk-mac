@@ -66,10 +66,10 @@ public sealed partial class MessengerPage
             button.BackgroundColor=Colors.Transparent;button.TextColor=Muted;
             ToolTipProperties.SetText(button,tip);SemanticProperties.SetDescription(button,tip);
             desktopMenu[key]=button;
-            // The red count over the icon, as on the Windows rail.
+            // How many are waiting, at the lower right of the icon in the app's blue with a rim of the sidebar colour, as on the Windows rail.
             var count=new Label{FontSize=10,FontAttributes=FontAttributes.Bold,TextColor=Colors.White,HorizontalTextAlignment=TextAlignment.Center,VerticalTextAlignment=TextAlignment.Center};
-            var badge=new Border{Content=count,BackgroundColor=Danger,StrokeThickness=0,StrokeShape=new RoundRectangle{CornerRadius=9},MinimumWidthRequest=18,HeightRequest=18,Padding=new Thickness(5,0),
-                HorizontalOptions=LayoutOptions.End,VerticalOptions=LayoutOptions.Start,Margin=new Thickness(0,4,18,0),InputTransparent=true,IsVisible=false,AutomationId="mac-badge-"+key};
+            var badge=new Border{Content=count,BackgroundColor=Blue,Stroke=Canvas,StrokeThickness=1.5,StrokeShape=new RoundRectangle{CornerRadius=9},MinimumWidthRequest=18,HeightRequest=18,Padding=new Thickness(5,0),
+                HorizontalOptions=LayoutOptions.Center,VerticalOptions=LayoutOptions.Center,TranslationX=15,TranslationY=-2,InputTransparent=true,IsVisible=false,AutomationId="mac-badge-"+key};
             desktopBadges[key]=(badge,count);
             return new Grid{Children={button,badge}};
         }
@@ -116,13 +116,15 @@ public sealed partial class MessengerPage
     }
     void ShowMacBadges()
     {
-        void Set(string key,int count)
+        void Set(string key,int count,string what)
         {
             if(!desktopBadges.TryGetValue(key,out var badge))return;
-            badge.Badge.IsVisible=count>0;badge.Count.Text=count>99?"99+":count.ToString(System.Globalization.CultureInfo.InvariantCulture);
-            SemanticProperties.SetDescription(badge.Badge,"안 읽은 "+count+"개");
+            var text=count>99?"99+":count.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            badge.Badge.IsVisible=count>0;badge.Count.Text=text;
+            SemanticProperties.SetDescription(badge.Badge,what+" "+text+"개");
         }
-        Set("received",macUnreadMail);Set("chat",macUnreadChat);
+        Set("received",macUnreadMail,"안 읽은 메시지");Set("chat",macUnreadChat,"안 읽은 채팅");
+        Set("work",macWaitingWork,"아직 내지 않은 제출");Set("survey",macWaitingSurvey,"아직 답하지 않은 설문");
         MacNotifications.Badge(macUnreadMail+macUnreadChat);
     }
     void SelectRail(string? key)
@@ -271,7 +273,7 @@ public sealed partial class MessengerPage
             handle.GestureRecognizers.Add(drag);panes.Add(handle);
         }
         var more=DesktopButton(rows.GetArrayLength()==100?"이전 메시지 더 보기":"새로고침",async()=>{if(rows.GetArrayLength()==100)offset+=100;await DesktopMailbox(search.Text??"");});SubtleButton(more);list.Add(more,0,2);MacShowPane("mail",root);
-        _=MacQuietly(()=>MacCountUnread(source));
+        _=MacQuietly(async()=>{await MacCountUnread(source);await MacCountWaiting(source);});
         SelectRail(view=="unread"?"received":view);
         if(opens.Count>0)await opens[0]();
     }

@@ -184,7 +184,7 @@ public sealed partial class MessengerPage
             if(Field(targets[0],"submissionId") is{} submissionId)actions.Add(DesktopButton("제출 회수",async()=>
             {
                 if(!await DisplayAlertAsync("제출 회수","제출 파일을 회수하고 미제출 상태로 바꿀까요? 이미 내려받은 사본은 회수할 수 없습니다.","회수","취소"))return;
-                await MacSend(source,"api/submission-requests/"+id+"/withdraw",new JsonObject{["submissionId"]=submissionId});macPendingSubmissions.Remove(id);await Reload();
+                await MacSend(source,"api/submission-requests/"+id+"/withdraw",new JsonObject{["submissionId"]=submissionId});macPendingSubmissions.Remove(id);_=MacQuietly(()=>MacCountWaiting(source));await Reload();
             }));
             actions.Add(DesktopButton(macPendingSubmissions.ContainsKey(id)?"같은 제출 다시 시도":"파일 선택하여 제출 · 재제출",async()=>
             {
@@ -195,7 +195,7 @@ public sealed partial class MessengerPage
                     var uploads=new JsonArray();foreach(var file in picked){var upload=await source.Upload(file,false,submission:true);if(!Current(source,version))return;uploads.Add((JsonNode?)JsonValue.Create(upload.GetProperty("id").GetString()));}
                     packet=new JsonObject{["clientId"]=Guid.NewGuid().ToString("N"),["attachmentIds"]=uploads};macPendingSubmissions[id]=packet;
                 }
-                await MacSend(source,"api/submission-requests/"+id+"/submit",packet);macPendingSubmissions.Remove(id);await Reload();feedback.Text="파일을 제출했습니다.";
+                await MacSend(source,"api/submission-requests/"+id+"/submit",packet);macPendingSubmissions.Remove(id);_=MacQuietly(()=>MacCountWaiting(source));await Reload();feedback.Text="파일을 제출했습니다.";
             },true));
             stack.Add(actions);
         }
