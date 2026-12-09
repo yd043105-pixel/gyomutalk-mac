@@ -375,9 +375,9 @@ internal static class MacRuntimeChecks
                 await colleague.Login("mac.work.2",password,false);
                 await colleague.Send("api/messages",content:Json(new JsonObject{["clientId"]=Guid.NewGuid().ToString(),["title"]="Mac 알림 검증",["body"]="안 읽은 개수를 확인합니다.",["recipientIds"]=new JsonArray((JsonNode?)JsonValue.Create(admin.Session.GetProperty("user").GetProperty("id").GetString())),["attachmentIds"]=new JsonArray(),["all"]=false}));
                 // A file asked for and a survey: the 할 일 and 설문 icons count them too.
-                var me=admin.Session.GetProperty("user").GetProperty("id").GetString();var due=DateTimeOffset.UtcNow.AddDays(3).ToUnixTimeMilliseconds();
-                await colleague.Send("api/messages",content:Json(new JsonObject{["clientId"]=Guid.NewGuid().ToString(),["title"]="Mac 제출 요청 검증",["body"]="가상 파일을 내 주세요.",["recipientIds"]=new JsonArray((JsonNode?)JsonValue.Create(me)),["attachmentIds"]=new JsonArray(),["all"]=false,["submissionDeadline"]=due}));
-                await colleague.Send("api/surveys",content:Json(new JsonObject{["title"]="Mac 숫자 설문",["description"]="",["deadline"]=due,["all"]=false,["targetIds"]=new JsonArray((JsonNode?)JsonValue.Create(me)),
+                var badgeTarget=admin.Session.GetProperty("user").GetProperty("id").GetString();var badgeDue=DateTimeOffset.UtcNow.AddDays(3).ToUnixTimeMilliseconds();
+                await colleague.Send("api/messages",content:Json(new JsonObject{["clientId"]=Guid.NewGuid().ToString(),["title"]="Mac 제출 요청 검증",["body"]="가상 파일을 내 주세요.",["recipientIds"]=new JsonArray((JsonNode?)JsonValue.Create(badgeTarget)),["attachmentIds"]=new JsonArray(),["all"]=false,["submissionDeadline"]=badgeDue}));
+                await colleague.Send("api/surveys",content:Json(new JsonObject{["title"]="Mac 숫자 설문",["description"]="",["deadline"]=badgeDue,["all"]=false,["targetIds"]=new JsonArray((JsonNode?)JsonValue.Create(badgeTarget)),
                     ["questions"]=new JsonArray(new JsonObject{["text"]="참석",["kind"]="choice",["required"]=true,["options"]=new JsonArray((JsonNode?)"예",(JsonNode?)"아니요")})}));
                 await colleague.Logout();
             }
