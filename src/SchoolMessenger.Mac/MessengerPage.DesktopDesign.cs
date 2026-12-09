@@ -69,7 +69,7 @@ public sealed partial class MessengerPage
             // How many are waiting, at the lower right of the icon in the app's blue with a rim of the sidebar colour, as on the Windows rail.
             var count=new Label{FontSize=10,FontAttributes=FontAttributes.Bold,TextColor=Colors.White,HorizontalTextAlignment=TextAlignment.Center,VerticalTextAlignment=TextAlignment.Center};
             var badge=new Border{Content=count,BackgroundColor=Blue,Stroke=Canvas,StrokeThickness=1.5,StrokeShape=new RoundRectangle{CornerRadius=9},MinimumWidthRequest=18,HeightRequest=18,Padding=new Thickness(5,0),
-                HorizontalOptions=LayoutOptions.Center,VerticalOptions=LayoutOptions.Center,TranslationX=15,TranslationY=-2,InputTransparent=true,IsVisible=false,AutomationId="mac-badge-"+key};
+                HorizontalOptions=LayoutOptions.Center,VerticalOptions=LayoutOptions.Center,TranslationX=4,TranslationY=-5,InputTransparent=true,IsVisible=false,AutomationId="mac-badge-"+key};
             desktopBadges[key]=(badge,count);
             return new Grid{Children={button,badge}};
         }
