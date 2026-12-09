@@ -53,6 +53,8 @@ public sealed partial class MessengerPage
     internal (int Work,int Survey) MacVerifyWaiting=>(macWaitingWork,macWaitingSurvey);
     internal Task MacVerifyCountWaiting()=>MacCountWaiting(api!);
     internal bool MacVerifyRail(string key)=>desktopMenu.TryGetValue(key,out var b)&&b.IsVisible;
+    internal (Microsoft.Maui.Graphics.Rect Button,Microsoft.Maui.Graphics.Rect Icon,Microsoft.Maui.Graphics.Rect Badge,double BadgeShift)? MacVerifyRailPlace(string key)=>
+        desktopMenu.TryGetValue(key,out var b)&&desktopRailPictures.TryGetValue(key,out var icon)&&desktopBadges.TryGetValue(key,out var badge)?(b.Bounds,icon.Bounds,badge.Badge.Bounds,badge.Badge.TranslationX):null;
     internal static bool MacVerifyCompact{set=>MacCompactRoster=value;}
     internal async Task MacVerifyLogout(){var source=api!;await source.Logout();source.Dispose();api=null;Login();}
 }
@@ -385,6 +387,14 @@ internal static class MacRuntimeChecks
             await Page.MacVerifyCountWaiting();
             Check(Page.MacVerifyWaiting.Work>0&&Page.MacVerifyWaiting.Survey>0&&new[]{"mac-badge-work","mac-badge-survey"}.All(id=>Views(Page.Content).OfType<Border>().Any(b=>b.AutomationId==id&&b.IsVisible)),
                 $"A file asked for and a survey show their counts on the Mac sidebar ({Page.MacVerifyWaiting})");
+            // The icon stays in the middle above its label, and the count sits on its lower right corner.
+            foreach(var key in new[]{"received","work","survey","sent"})
+            {
+                var place=Page.MacVerifyRailPlace(key);
+                Check(place is{} p&&Math.Abs(p.Icon.Center.X-p.Button.Center.X)<=1.5&&p.Icon.Top>p.Button.Top&&p.Icon.Bottom<p.Button.Bottom-10
+                    &&(key=="sent"||p.Badge.Center.X+p.BadgeShift>p.Icon.Right-2&&p.Badge.Center.Y>p.Icon.Center.Y&&p.Badge.Center.Y<p.Icon.Bottom+4),
+                    $"The {key} icon stays in the middle of its menu item with the count at its lower right ({place})");
+            }
             await Capture("mac-badges.png");
             Check(Page.MacVerifyUnread.Mail>0&&Views(Page.Content).OfType<Border>().Any(b=>b.AutomationId=="mac-badge-received"&&b.IsVisible),"A new message shows its count on the Mac sidebar");
             // Surveys: the form, then a sent survey with its results.

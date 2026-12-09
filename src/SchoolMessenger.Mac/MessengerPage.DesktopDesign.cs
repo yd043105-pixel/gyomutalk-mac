@@ -13,6 +13,17 @@ public sealed partial class MessengerPage
     ContentView? desktopIdentity;
     readonly Dictionary<string,Button> desktopMenu=[];
     readonly Dictionary<string,string> desktopMenuIcons=[];
+    readonly Dictionary<string,Image> desktopRailPictures=[];
+    // A rail item of the given height: the 22pt icon and the label below it as one block in the middle, the count over
+    // the icon's lower right corner (its middle 4pt right of the icon and 3pt above its bottom, as on Windows).
+    void LayRailItem(string key,double height)
+    {
+        if(!desktopMenu.TryGetValue(key,out var button))return;
+        var small=height<56;var gap=small?2:4;var label=small?14:15;var top=Math.Max(2,Math.Floor((height-22-gap-label)/2));
+        button.FontSize=small?11:12;button.Padding=new Thickness(0,top+22+gap,0,Math.Max(0,height-top-22-gap-label));
+        if(desktopRailPictures.TryGetValue(key,out var picture))picture.Margin=new Thickness(0,1+top,0,0);
+        if(desktopBadges.TryGetValue(key,out var badge))badge.Badge.Margin=new Thickness(0,1+top+22-3-9,0,0);
+    }
     string? desktopRailSelected;
     bool desktopRailCompact;
     static Border DesktopPanel(View content,double padding=12,Color? fill=null)=>new()
@@ -61,17 +72,21 @@ public sealed partial class MessengerPage
                 SelectRail(key);
                 await action();
             });
-            button.AutomationId="mac-nav-"+key;desktopMenuIcons[key]=icon;button.ImageSource=icon+".png";button.ContentLayout=new(Button.ButtonContentLayout.ImagePosition.Top,4);
-            button.FontSize=12;button.BorderWidth=0;button.CornerRadius=(int)Radius;button.Padding=new Thickness(0,6);button.Margin=new Thickness(10,1);button.HeightRequest=62;button.MinimumHeightRequest=0;
+            // The button carries only the label: its own picture is drawn left of the middle on the Mac, so the icon sits
+            // on top of it, in the middle, with the count at its lower right.
+            button.AutomationId="mac-nav-"+key;desktopMenuIcons[key]=icon;
+            button.FontSize=12;button.BorderWidth=0;button.CornerRadius=(int)Radius;button.Margin=new Thickness(10,1);button.HeightRequest=62;button.MinimumHeightRequest=0;
             button.BackgroundColor=Colors.Transparent;button.TextColor=Muted;
             ToolTipProperties.SetText(button,tip);SemanticProperties.SetDescription(button,tip);
             desktopMenu[key]=button;
             // How many are waiting, at the lower right of the icon in the app's blue with a rim of the sidebar colour, as on the Windows rail.
             var count=new Label{FontSize=10,FontAttributes=FontAttributes.Bold,TextColor=Colors.White,HorizontalTextAlignment=TextAlignment.Center,VerticalTextAlignment=TextAlignment.Center};
             var badge=new Border{Content=count,BackgroundColor=Blue,Stroke=Canvas,StrokeThickness=1.5,StrokeShape=new RoundRectangle{CornerRadius=9},MinimumWidthRequest=18,HeightRequest=18,Padding=new Thickness(5,0),
-                HorizontalOptions=LayoutOptions.Center,VerticalOptions=LayoutOptions.Center,TranslationX=4,TranslationY=-5,InputTransparent=true,IsVisible=false,AutomationId="mac-badge-"+key};
+                HorizontalOptions=LayoutOptions.Center,VerticalOptions=LayoutOptions.Start,TranslationX=15,InputTransparent=true,IsVisible=false,AutomationId="mac-badge-"+key};
             desktopBadges[key]=(badge,count);
-            return new Grid{Children={button,badge}};
+            var picture=new Image{Source=icon+".png",WidthRequest=22,HeightRequest=22,HorizontalOptions=LayoutOptions.Center,VerticalOptions=LayoutOptions.Start,InputTransparent=true,AutomationId="mac-nav-icon-"+key};
+            desktopRailPictures[key]=picture;LayRailItem(key,62);
+            return new Grid{Children={button,picture,badge}};
         }
         var links=new VerticalStackLayout{Spacing=2};
         links.Add(Link("people","조직도","조직도 · 교직원","rail_tree",()=>MacPeople()));
@@ -101,7 +116,7 @@ public sealed partial class MessengerPage
             if(rail.Height<=0)return;var shown=desktopMenu.Values.Count(b=>b.IsVisible);
             // Icons stay down to 48pt; below that the menu scrolls instead of losing them.
             var room=(rail.Height-190)/Math.Max(1,shown)-4;var height=Math.Clamp(Math.Floor(room),48,62);var compact=false;
-            foreach(var item in desktopMenu.Values){item.FontSize=height<56?11:12;item.ContentLayout=new(Button.ButtonContentLayout.ImagePosition.Top,height<56?2:4);item.Padding=new Thickness(0,height<56?3:6);}
+            foreach(var key in desktopMenu.Keys)LayRailItem(key,height);
             if(compact==desktopRailCompact&&desktopMenu.Values.All(b=>b.HeightRequest==height))return;
             desktopRailCompact=compact;foreach(var item in desktopMenu.Values)item.HeightRequest=height;SelectRail(desktopRailSelected);
         }
@@ -133,7 +148,7 @@ public sealed partial class MessengerPage
         foreach(var (name,button) in desktopMenu)
         {
             var on=name==key;button.BackgroundColor=on?Pale:Colors.Transparent;button.TextColor=on?Blue:Muted;button.FontAttributes=on?FontAttributes.Bold:FontAttributes.None;
-            button.ImageSource=desktopRailCompact?null:desktopMenuIcons[name]+(on?"_on":"")+".png";
+            if(desktopRailPictures.TryGetValue(name,out var picture)){picture.Source=desktopMenuIcons[name]+(on?"_on":"")+".png";picture.IsVisible=!desktopRailCompact;}
         }
     }
     void ShowDesktopIdentity()
