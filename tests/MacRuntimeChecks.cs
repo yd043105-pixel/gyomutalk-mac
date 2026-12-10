@@ -30,6 +30,7 @@ public sealed partial class MessengerPage
     internal Func<Task<(int Options,bool Chip,string Status)>>? macVerifyCarry;
     internal Task MacVerifyBundles()=>MacBundleEditor(api!);
     internal async Task MacVerifyFixedTimes()=>await MacFixedTimes(api!,await api!.Get("api/timetable/setup"));
+    internal Task MacVerifyNeisGuide()=>MacScheduleGuide(1);
     internal Task MacVerifyCompose()=>MacCompose();
     internal static void MacVerifyWatch(ContentPage page)=>MacWatchTyping(page);
     internal Task MacVerifyPeople()=>MacPeople();
@@ -199,6 +200,13 @@ internal static class MacRuntimeChecks
             await Capture("mac-timetable-class.png");
             classScope.SelectedIndex=0;
             await Wait(()=>!Views(timetablePage.Content).OfType<BoxView>().Any(bar=>bar.AutomationId=="mac-change-bar"));
+            // How to take the NEIS day file, opened by itself from the button beside 신청 없이 나이스 파일 게시.
+            await Page.MacVerifyNeisGuide();
+            var neisGuide=(ContentPage)Page.Navigation.NavigationStack.Last();
+            Check(Views(neisGuide.Content).OfType<Label>().Any(label=>label.Text=="나이스에서 바뀐 날짜별 시간표 반영하기")&&Views(neisGuide.Content).OfType<Label>().Any(label=>label.Text?.Contains("강의실별조회")==true),
+                "Mac shows how to take the NEIS classroom file for changed days by itself");
+            await Capture("mac-neis-guide.png");
+            await Page.Navigation.PopAsync();
             await Page.MacVerifySwapBoard();
             var boardPage=(ContentPage)Page.Navigation.NavigationStack.Last();
             await Wait(()=>Views(boardPage.Content).OfType<Label>().Count(label=>label.AutomationId=="mac-board-cell")>200);

@@ -145,6 +145,7 @@ public sealed partial class MessengerPage
                 await MacScheduleUpload(source, setup, ids, Reload);
             });
             ui.Add("신청 없이 나이스 파일 게시", () => MacScheduleUpload(source, setup, [], Reload));
+            ui.Add("나이스 파일 받는 방법", () => MacScheduleGuide(1));
         }
         ui.Body.Add(rows);
         await Reload();
@@ -210,10 +211,24 @@ public sealed partial class MessengerPage
             if (!MacScheduleActive(source)) return;
             candidate = result.GetProperty("candidateId").GetString();
             clientId = MacScheduleId();
+            static string Lesson(JsonElement row, string subject, string teacher) => row.GetProperty(subject).GetString() is { Length: > 0 } s
+                ? s + (row.GetProperty(teacher).GetString() is { Length: > 0 } t ? $" ({t})" : "") : "수업 없음";
+            // An older server sends neither of these: nothing more is shown.
+            if (result.TryGetProperty("pastDays", out var past) && past.GetInt32() > 0)
+            { var note = Text($"파일의 지난 날짜 {past.GetInt32()}일은 그대로 두고 오늘부터 반영합니다.", 12); note.TextColor = Muted; preview.Add(note); }
+            if (result.TryGetProperty("undone", out var undone) && undone.GetArrayLength() is var lost and > 0)
+            {
+                var warn = new VerticalStackLayout { Spacing = 4 };
+                var head = Text($"교무톡에서 승인한 교체 {lost}건이 이 파일에는 없어 되돌아갑니다", 13, true); head.TextColor = ChangeInk; warn.Add(head);
+                var hint = Text("나이스에 아직 입력하지 않았다면 입력한 뒤 다시 받아 올려 주세요. 그대로 게시하면 파일대로 바뀝니다.", 12); hint.TextColor = Muted; warn.Add(hint);
+                foreach (var u in undone.EnumerateArray().Take(10))
+                    warn.Add(Text($"{u.GetProperty("date").GetString()} · {u.GetProperty("className").GetString()} {u.GetProperty("period").GetInt32()}교시 · {Lesson(u, "subject", "teacher")} → {Lesson(u, "fileSubject", "fileTeacher")}", 12));
+                if (lost > 10) warn.Add(Text($"외 {lost - 10}건", 12));
+                var box = DesktopPanel(warn, 12, ChangeTint); box.AutomationId = "mac-undone-swaps"; preview.Add(box);
+            }
             foreach (var change in result.GetProperty("changes").EnumerateArray().Take(100))
                 preview.Add(Text($"{change.GetProperty("date").GetString()} · {change.GetProperty("className").GetString()} " +
-                    $"{change.GetProperty("period").GetInt32()}교시  {change.GetProperty("beforeSubject").GetString()} " +
-                    $"({change.GetProperty("beforeTeacher").GetString()}) → {change.GetProperty("subject").GetString()} ({change.GetProperty("teacher").GetString()})", 12));
+                    $"{change.GetProperty("period").GetInt32()}교시  {Lesson(change, "beforeSubject", "beforeTeacher")} → {Lesson(change, "subject", "teacher")}", 12));
             ui.Status.Text = $"달라지는 수업 {result.GetProperty("changedCount").GetInt32()}개";
         });
         ui.Body.Add(preview);

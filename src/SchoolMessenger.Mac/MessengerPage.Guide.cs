@@ -9,6 +9,14 @@ public sealed partial class MessengerPage
         ("기초시간표 올리기", [
             "나이스에서 기초시간표 엑셀(.xlsx)을 내려받습니다.",
             "‘교체 신청 현황’ → ‘신청 없이 나이스 파일 게시’에서 파일을 고르고, ‘변경 내용 미리보기’를 확인한 뒤 게시합니다. 게시해야 선생님들께 보입니다."]),
+        ("나이스에서 바뀐 날짜별 시간표 반영하기", [
+            "나이스에서 ‘시간표관리’ → ‘전체시간표조회’로 들어갑니다.",
+            "학년을 고르고 반영할 날짜(기간)를 정한 뒤 ‘강의실별조회’를 누릅니다.",
+            "‘엑셀로 저장’을 눌러 .xlsx 파일로 받습니다. 학년마다 따로 받습니다.",
+            "교무톡 ‘교체 신청 현황’ → ‘신청 없이 나이스 파일 게시’를 누르고 받은 파일을 모두 고릅니다. 여러 학년 파일을 한 번에 고를 수 있습니다.",
+            "‘변경 내용 미리보기’에서 달라지는 수업을 보고 ‘게시’를 누릅니다. 오늘보다 지난 날짜는 그대로 둡니다.",
+            "교무톡에서 승인한 교체가 파일에 없으면 미리보기에 따로 알려 줍니다. 나이스에 아직 입력하지 않았다면 입력한 뒤 다시 받아 올립니다.",
+            "휴업일·행사·시험은 반 시간표에 그 이름으로 보이고, 그 시간 수업은 선생님 ‘내 수업’에서 빠집니다."]),
         ("교체하지 않는 과목·시간 확인", [
             "창의적 체험활동(자율·자치활동, 자율활동, 동아리활동, 진로활동)은 처음부터 들어 있습니다. 이 과목은 선생님들이 교체 신청으로 옮길 수 없고 묶음수업 목록에도 나오지 않습니다. 시간표에는 그대로 보입니다.",
             "기초시간표를 올리면 학년 전체가 이 과목인 요일·교시가 ‘교체하지 않는 시간’에 저절로 들어옵니다.",
@@ -27,18 +35,21 @@ public sealed partial class MessengerPage
             "다른 선생님 수업을 가장 적게 옮기는 교체안부터 보여 줍니다. ‘이 안으로 바꾸기’를 누르고 표에서 확인한 뒤 ‘교체 신청 제출’을 누릅니다."]),
     ];
 
-    async Task MacScheduleGuide()
+    // only: one part by itself, opened from the button beside 신청 없이 나이스 파일 게시.
+    async Task MacScheduleGuide(int? only = null)
     {
-        var page = DesktopPage("시간표 담당 사용 방법");
+        var heading = only is { } part ? MacScheduleSteps[part].Title : "시간표 담당 사용 방법";
+        var page = DesktopPage(heading);
         var body = new VerticalStackLayout { Padding = new Thickness(24, 16), Spacing = 10, MaximumWidthRequest = 760 };
         ((Grid)page.Content).Add(new ScrollView { Content = body }, 0, 1);
-        body.Add(Text("시간표 담당 사용 방법", 22, true));
-        var about = Text("처음 맡았다면 위에서부터 순서대로 하세요.", 13); about.TextColor = Muted; body.Add(about);
+        body.Add(Text(heading, 22, true));
+        var about = Text(only is null ? "처음 맡았다면 위에서부터 순서대로 하세요." : "위에서부터 순서대로 하세요.", 13); about.TextColor = Muted; body.Add(about);
         for (var i = 0; i < MacScheduleSteps.Length; i++)
         {
+            if (only is { } one && one != i) continue;
             var (name, lines) = MacScheduleSteps[i];
             var card = new VerticalStackLayout { Spacing = 6 };
-            card.Add(Text($"{i + 1}. {name}", 15, true));
+            if (only is null) card.Add(Text($"{i + 1}. {name}", 15, true));
             foreach (var line in lines) card.Add(Text("· " + line, 13));
             body.Add(DesktopPanel(card, 16));
         }
