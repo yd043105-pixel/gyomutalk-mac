@@ -108,8 +108,8 @@ public sealed partial class MessengerPage
     async Task MacPeople(string presence="all")
     {
         var source=api!;var version=epoch;var people=await source.Get("api/users");
-        RosterFolder[]? folders = null; var ordered = false;
-        try { var read = (await source.Get("api/roster-folders")).Deserialize(MobileJson.Default.RosterFolders); folders = read?.Folders; ordered = read?.Ordered == true; }
+        RosterFolder[]? folders = null; var ordered = false; var display = RosterDisplay.Both;
+        try { var read = (await source.Get("api/roster-folders")).Deserialize(MobileJson.Default.RosterFolders); folders = read?.Folders; ordered = read?.Ordered == true; display = read?.Display ?? RosterDisplay.Both; }
         catch (MessengerApiRefusal e) when (e.Status == 404) { }
         if(!Current(source,version))return;
         var me=MacUserKey;
@@ -249,18 +249,20 @@ public sealed partial class MessengerPage
                     line.Add(AvatarWithPresence(row.Name,compact?24:40,row.Id,online,away,phone,row.Name+" · "+status),1);
                     var position=person.TryGetProperty("position",out var role)?role.GetString():null;var star=favorites.Contains(row.Id)?" ★":"";
                     var homeroom=person.TryGetProperty("homeroom",out var hr)&&hr.ValueKind==JsonValueKind.String?hr.GetString():null;
-                    var button=DesktopButton(row.Name+star+(string.IsNullOrWhiteSpace(position)?"":" · "+position),()=>MacCompose(row.Id));button.ClassId="school-story";button.BorderWidth=0;button.BackgroundColor=Colors.Transparent;button.Padding=0;button.MinimumHeightRequest=compact?20:24;button.FontSize=compact?14:16;button.FontAttributes=FontAttributes.Bold;button.HorizontalOptions=LayoutOptions.Fill;
+                    var button=DesktopButton(row.Name+star,()=>MacCompose(row.Id));
+                    // The faint words follow what the school's administrator chose to show beside a name, as on Windows.
+                    var shownRole=display.Role(position??"",person.TryGetProperty("department",out var dep)&&dep.ValueKind==JsonValueKind.String?dep.GetString()??"":"");button.ClassId="school-story";button.BorderWidth=0;button.BackgroundColor=Colors.Transparent;button.Padding=0;button.MinimumHeightRequest=compact?20:24;button.FontSize=compact?14:16;button.FontAttributes=FontAttributes.Bold;button.HorizontalOptions=LayoutOptions.Fill;
                     if(compact)
                     {
-                        // One line: name and position, then the department in the muted colour.
+                        // One line: the name, then the 직책 · 부서 the school shows, in the muted colour.
                         var names=new HorizontalStackLayout{Spacing=8,VerticalOptions=LayoutOptions.Center};names.Add(WithClass(button,homeroom));
-                        var department=Text(row.Department,11);department.TextColor=Muted;department.MaxLines=1;department.LineBreakMode=LineBreakMode.TailTruncation;department.VerticalOptions=LayoutOptions.Center;names.Add(department);
+                        if(shownRole.Length>0){var department=Text(shownRole,11);department.TextColor=Muted;department.MaxLines=1;department.LineBreakMode=LineBreakMode.TailTruncation;department.VerticalOptions=LayoutOptions.Center;names.Add(department);}
                         button.HorizontalOptions=LayoutOptions.Start;line.Add(names,2);
                     }
                     else
                     {
                         var names=new VerticalStackLayout{Spacing=1,VerticalOptions=LayoutOptions.Center};names.Add(WithClass(button,homeroom));
-                        var department=Text(row.Department,11);department.TextColor=Muted;department.MaxLines=1;department.LineBreakMode=LineBreakMode.TailTruncation;names.Add(department);line.Add(names,2);
+                        if(shownRole.Length>0){var department=Text(shownRole,11);department.TextColor=Muted;department.MaxLines=1;department.LineBreakMode=LineBreakMode.TailTruncation;names.Add(department);}line.Add(names,2);
                     }
                     var state=Text(status,11);state.TextColor=color;state.VerticalOptions=LayoutOptions.Center;line.Add(state,3);
                     var more=new Button{Text="⋯",FontSize=16,Padding=0,WidthRequest=30,HeightRequest=compact?24:30,MinimumHeightRequest=0,MinimumWidthRequest=0,BorderWidth=0,BackgroundColor=Colors.Transparent,TextColor=Muted,AutomationId="mac-roster-menu"};
