@@ -6,6 +6,11 @@ namespace SchoolMessenger.Mobile;
 
 public sealed partial class MessengerPage
 {
+    static Grid ChangeBar(View content)
+    {
+        var marked=new Grid{ColumnDefinitions={new ColumnDefinition(GridLength.Auto),new ColumnDefinition(GridLength.Star)},ColumnSpacing=5};
+        marked.Add(new BoxView{Color=ChangeLine,WidthRequest=3,CornerRadius=2,AutomationId="mac-change-bar"},0);marked.Add(content,1);return marked;
+    }
     async Task<bool> Timetable(string? selectedDate=null,string? selectedClass=null)
     {
         var source=api!;if(!MacScheduleActive(source))return false;
@@ -99,7 +104,8 @@ public sealed partial class MessengerPage
                             var before=Text("변경 전 "+(lesson.BeforeSubject.Length==0?"수업 없음":lesson.BeforeSubject+" · "+lesson.BeforeTeacher),10);
                             before.TextColor=Muted;chip.Add(before);
                         }
-                        words.Add(new Border{Content=chip,Padding=new Thickness(7,3),BackgroundColor=lesson.Changed?ChangeTint:Pale,StrokeThickness=0,StrokeShape=new Microsoft.Maui.Controls.Shapes.RoundRectangle{CornerRadius=6}});
+                        // A lesson changed from the base timetable carries a darker bar on its left, as on Windows.
+                        words.Add(new Border{Content=lesson.Changed?ChangeBar(chip):chip,Padding=lesson.Changed?new Thickness(3,3,7,3):new Thickness(7,3),BackgroundColor=lesson.Changed?ChangeTint:Pale,StrokeThickness=0,StrokeShape=new Microsoft.Maui.Controls.Shapes.RoundRectangle{CornerRadius=6}});
                     }
                     if(words.Children.Count==0)words.HeightRequest=34;
                     Put(c+1,r+1,words,shown[c].Date==todayKey?Subtle:Surface,3);
@@ -168,7 +174,7 @@ public sealed partial class MessengerPage
                         if(changed){var changedLabel=Text("변경",11,true);changedLabel.TextColor=ChangeInk;lesson.Add(changedLabel);}row.Add(lesson,1);
                         var item=new VerticalStackLayout{Spacing=8};item.Add(row);
                         if(changed){var change=Text("변경 전: "+(slot.GetProperty("beforeSubject").GetString() is{Length:>0} previous?previous+" · "+slot.GetProperty("beforeTeacher").GetString():"수업 없음"),12);change.TextColor=Blue;item.Add(change);}
-                        var card=Card(item,14,changed?ChangeTint:null);card.ClassId="timetable-lesson";SemanticProperties.SetDescription(card,label);content.Add(card);
+                        var card=Card(changed?ChangeBar(item):item,14,changed?ChangeTint:null);card.ClassId="timetable-lesson";SemanticProperties.SetDescription(card,label);content.Add(card);
                     }
                     if(slots.Length>0)content.Add(Text(slots.Any(s=>s.GetProperty("source").GetString()=="daily")?"일자별 시간표 적용":"기초시간표 적용",12));
                 }

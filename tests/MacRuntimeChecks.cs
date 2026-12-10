@@ -191,6 +191,14 @@ internal static class MacRuntimeChecks
             Check(Views(timetablePage.Content).OfType<Button>().Any(button=>button.Text=="한 주")&&Views(timetablePage.Content).OfType<Button>().Any(button=>button.Text=="보고 있는 시간표 인쇄"),
                 "Mac timetable shows the published week with the weekly view control and the print button");
             await Capture("mac-timetable.png");
+            var classScope=Views(timetablePage.Content).OfType<Picker>().Single(p=>p.Title=="조회할 시간표");
+            classScope.SelectedIndex=classScope.ItemsSource.Cast<string>().ToList().IndexOf("1학년 1반");
+            await Wait(()=>Views(timetablePage.Content).OfType<BoxView>().Any(bar=>bar.AutomationId=="mac-change-bar"));
+            Check(Views(timetablePage.Content).OfType<Label>().Any(label=>label.Text?.EndsWith(" · 변경",StringComparison.Ordinal)==true)&&Views(timetablePage.Content).OfType<Label>().Any(label=>label.Text?.StartsWith("변경 전 ",StringComparison.Ordinal)==true),
+                "Mac class week marks a lesson changed from the base timetable with its bar, the word 변경 and what it was");
+            await Capture("mac-timetable-class.png");
+            classScope.SelectedIndex=0;
+            await Wait(()=>!Views(timetablePage.Content).OfType<BoxView>().Any(bar=>bar.AutomationId=="mac-change-bar"));
             await Page.MacVerifySwapBoard();
             var boardPage=(ContentPage)Page.Navigation.NavigationStack.Last();
             await Wait(()=>Views(boardPage.Content).OfType<Label>().Count(label=>label.AutomationId=="mac-board-cell")>200);

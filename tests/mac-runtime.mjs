@@ -52,6 +52,9 @@ try{
     for(const room of rooms)db.prepare('INSERT INTO TimetableClasses VALUES(?,?,?)').run(room.id,room.name,room.grade);
     const batch=id(),client=id();
     db.prepare('INSERT INTO TimetableBatches(Revision,Id,Owner,ClientId,Payload,Delivered) VALUES(1,?,?,?,?,1)').run(batch,owner,client,JSON.stringify({id:batch,revision:1,owner,clientId:client,kind:'base',year:monday.getUTCFullYear(),semester:2,start:date(0),end:date(27),date:null,fileName:'가상시간표.xlsx',publishedAt:Date.now(),withdrawn:false,cells}));
+    // Thursday of 1학년 1반 as an approved swap leaves it, as on Windows: its 2교시 is another subject, so the class week shows a changed lesson.
+    const daily=cells.filter(c=>c.classId===rooms[0].id&&c.day===4).map(c=>c.period===2?{...c,subject:'통합과학'}:c),dailyId=id(),dailyClient=id();
+    db.prepare('INSERT INTO TimetableBatches(Revision,Id,Owner,ClientId,Payload,Delivered) VALUES(2,?,?,?,?,1)').run(dailyId,owner,dailyClient,JSON.stringify({id:dailyId,revision:2,owner,clientId:dailyClient,kind:'daily',year:monday.getUTCFullYear(),semester:2,start:date(3),end:date(3),date:date(3),fileName:'가상 교체 승인',publishedAt:Date.now(),withdrawn:false,cells:daily}));
   }finally{db.close();}
   {
     const lesson=(c,i)=>({classId:rooms[c].id,subject:subjects[((c+i*5)%48)%subjects.length]});
@@ -76,7 +79,7 @@ try{
       const folder=path.dirname(report),request=path.join(folder,'mac-capture-request.json');
       if(existsSync(request)){
         const {name}=JSON.parse(readFileSync(request,'utf8'));
-        assert.ok(['mac-login.png','mac-messages.png','mac-compose.png','mac-message-detail.png','mac-submissions.png','mac-todos.png','mac-timetable.png','mac-swap-board.png','mac-swap-board-next-week.png','mac-bundles.png','mac-fixed-times.png','mac-swap-board-fixed.png','mac-swap-board-marked.png','mac-swap-helper.png','mac-chat.png','mac-badges.png','mac-surveys.png','mac-survey-new.png','mac-roster-compact.png','mac-compose-recipient.png','mac-settings.png','mac-ai.png','mac-courses.png','mac-courses-connect.png','mac-register.png'].includes(name));
+        assert.ok(['mac-login.png','mac-messages.png','mac-compose.png','mac-message-detail.png','mac-submissions.png','mac-todos.png','mac-timetable.png','mac-timetable-class.png','mac-swap-board.png','mac-swap-board-next-week.png','mac-bundles.png','mac-fixed-times.png','mac-swap-board-fixed.png','mac-swap-board-marked.png','mac-swap-helper.png','mac-chat.png','mac-badges.png','mac-surveys.png','mac-survey-new.png','mac-roster-compact.png','mac-compose-recipient.png','mac-settings.png','mac-ai.png','mac-courses.png','mac-courses-connect.png','mac-register.png'].includes(name));
         if(captured!==name){
           const screenshot=spawnSync('/usr/sbin/screencapture',['-x',path.join(output,name)],{encoding:'utf8',timeout:15000});
           if(screenshot.status!==0)writeFileSync(path.join(output,'mac-screen-capture-status.txt'),'System screen capture unavailable; UIKit-layer fallback used. '+(screenshot.stderr??''));
@@ -89,6 +92,6 @@ try{
   writeFileSync(path.join(output,'mac-runtime.log'),appLogs);
   assert.ok(report&&existsSync(report),'Native report missing: '+appLogs);
   const result=JSON.parse(readFileSync(report,'utf8'));copyFileSync(report,path.join(output,'mac-results.json'));
-  for(const name of ['mac-login.png','mac-messages.png','mac-compose.png','mac-message-detail.png','mac-submissions.png','mac-todos.png','mac-timetable.png','mac-swap-board.png','mac-swap-board-next-week.png','mac-bundles.png','mac-fixed-times.png','mac-swap-board-fixed.png','mac-swap-board-marked.png','mac-swap-helper.png','mac-chat.png','mac-badges.png','mac-surveys.png','mac-survey-new.png','mac-roster-compact.png','mac-compose-recipient.png','mac-settings.png','mac-ai.png','mac-courses.png','mac-courses-connect.png','mac-register.png'])if(!existsSync(path.join(output,name))&&existsSync(path.join(path.dirname(report),name)))copyFileSync(path.join(path.dirname(report),name),path.join(output,name));
+  for(const name of ['mac-login.png','mac-messages.png','mac-compose.png','mac-message-detail.png','mac-submissions.png','mac-todos.png','mac-timetable.png','mac-timetable-class.png','mac-swap-board.png','mac-swap-board-next-week.png','mac-bundles.png','mac-fixed-times.png','mac-swap-board-fixed.png','mac-swap-board-marked.png','mac-swap-helper.png','mac-chat.png','mac-badges.png','mac-surveys.png','mac-survey-new.png','mac-roster-compact.png','mac-compose-recipient.png','mac-settings.png','mac-ai.png','mac-courses.png','mac-courses-connect.png','mac-register.png'])if(!existsSync(path.join(output,name))&&existsSync(path.join(path.dirname(report),name)))copyFileSync(path.join(path.dirname(report),name),path.join(output,name));
   for(const check of result.passed)console.log('PASS '+check);assert.ok(result.ok,result.error);
 }finally{app?.kill();fixture.kill();}
