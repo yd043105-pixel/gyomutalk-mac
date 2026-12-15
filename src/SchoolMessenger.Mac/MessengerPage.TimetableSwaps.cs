@@ -90,6 +90,7 @@ public sealed partial class MessengerPage
                 if (swap.Hold is { Length: > 0 } hold)
                 { var held = Text($"승인할 수 없음 · {hold} 반려하거나 신청을 취소한 뒤 다시 신청하세요.", 12); held.TextColor = Danger; panel.Add(held); }
                 if (swap.ReviewedAt is { } at) panel.Add(Text($"{swap.ReviewerName} · {Date(at)}", 12));
+                if (swap.ReviewNote is { Length: > 0 } turnedDown) panel.Add(Text("반려 사유 · " + turnedDown, 12));
                 if (swap.Status is "pending" or "review")
                 {
                     if (swap.Owner == user) Decision("신청 취소", "cancelled");
@@ -97,8 +98,12 @@ public sealed partial class MessengerPage
                 }
                 void Decision(string label, string status) => panel.Add(DesktopButton(label, async () =>
                 {
-                    if (!await DisplayAlertAsync("교체 신청", $"{label}할까요?", label, "닫기") || !MacScheduleActive(source)) return;
-                    await source.Send($"api/timetable/swaps/{swap.Id}/decision", new TimetableSwapDecision(status));
+                    // 반려 asks for an optional reason in the same step; the requester sees it.
+                    string? note = null;
+                    if (status == "rejected") { note = await DisplayPromptAsync("교체 신청 반려", $"{swap.OwnerName} 선생님의 신청을 반려할까요?\n반려 사유 · 선택 · 적으면 신청한 선생님께 보입니다.", "반려", "닫기", "예: 그날 학년 행사가 있습니다", 300); if (note is null) return; }
+                    else if (!await DisplayAlertAsync("교체 신청", $"{label}할까요?", label, "닫기")) return;
+                    if (!MacScheduleActive(source)) return;
+                    await source.Send($"api/timetable/swaps/{swap.Id}/decision", new TimetableSwapDecision(status, note?.Trim() is { Length: > 0 } written ? written : null));
                     await Reload();
                 }));
                 rows.Add(Card(panel, 12));

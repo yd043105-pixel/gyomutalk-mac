@@ -158,6 +158,7 @@ public sealed partial class MessengerPage
         // The same switches as the Windows settings menu; they are kept on this Mac only.
         SwitchRow("알림 소리 끄기","새 메시지·채팅 알림이 소리 없이 뜹니다.",MacQuiet,on=>MacQuiet=on,"mac-setting-quiet");
         SwitchRow("방해금지","알림 배너를 띄우지 않습니다. 왼쪽 메뉴의 숫자는 그대로 보입니다.",MacDoNotDisturb,on=>MacDoNotDisturb=on,"mac-setting-dnd");
+        SwitchRow("읽음 알림 받기","내가 보낸 메시지를 누가 읽을 때마다 알림이 뜹니다. 끄면 수신 현황에서만 확인합니다.",MacReadNotices,on=>MacReadNotices=on,"mac-setting-read-notices");
         SwitchRow("조직도 작게 보기","조직도에서 한 사람을 한 줄로 작게 보여 스크롤을 덜 합니다.",MacCompactRoster,on=>MacCompactRoster=on,"mac-setting-compact");
         if(MacFeature("ai"))SettingRow("AI 연결",()=>MacAiSettings());
         SettingRow("비밀번호 변경",()=>{OfficePasswordChange();return Task.CompletedTask;});

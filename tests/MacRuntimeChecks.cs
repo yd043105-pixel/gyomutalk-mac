@@ -42,7 +42,7 @@ public sealed partial class MessengerPage
     internal View? MacVerifyContent=>desktopContent.Content;
     internal Grid? MacVerifySubmissionTargets=>macSubmissionTargets;
     internal bool MacVerifyIdle=>!busy;
-    internal bool MacVerifyReady=>!busy&&!resuming&&desktopReader?.Content is Grid;
+    internal bool MacVerifyReady=>!busy&&!resuming&&desktopReader?.Content is Grid or Border;
     internal Task MacVerifyChat(string[]? members=null)=>MacChat(members:members);
     internal Task MacVerifySurveys(bool create=false)=>MacSurveys(create?"sent":"received",null,create);
     internal Task MacVerifyCourses(string tab)=>MacCourses(tab);
@@ -278,8 +278,10 @@ internal static class MacRuntimeChecks
             var people=await Page.MacVerifyApi.Get("api/users");var self=people.EnumerateArray().Single(p=>p.GetProperty("id").GetString()==Page.MacVerifyApi.Session.GetProperty("user").GetProperty("id").GetString());
             Check(self.GetProperty("online").GetBoolean()&&!self.GetProperty("mobile").GetBoolean(),"Server reports Mac as desktop online, without a phone lease");
             // The workspace is drawn again after the timetable comes back; wait for it as the other checks do.
-            await Wait(()=>Page.MacVerifyReader?.Content is Grid&&Views(Page.Content).OfType<Button>().Any(b=>b.AutomationId=="mac-filter-unread"));
-            Check(Page.MacVerifyReader?.Content is Grid&&Views(Page.Content).OfType<Button>().Any(b=>b.AutomationId=="mac-filter-unread"),"Desktop message list and reader remain side by side with a native unread filter");
+            await Wait(()=>Page.MacVerifyReader?.Content is Border&&Views(Page.Content).OfType<Button>().Any(b=>b.AutomationId=="mac-filter-unread"));
+            Check(Page.MacVerifyReader?.Content is Border&&Views(Page.Content).OfType<Button>().Any(b=>b.AutomationId=="mac-filter-unread"),"Desktop message list and an empty reader remain side by side with a native unread filter: no message opens (and is marked read) by itself");
+            var firstMessage=Views(Page.Content).OfType<Button>().First(b=>b.ClassId=="school-story"&&b.AutomationId?.StartsWith("mac-message-",StringComparison.Ordinal)==true);
+            ((IButtonController)firstMessage).SendClicked();await Wait(()=>Page.MacVerifyReader?.Content is Grid&&Page.MacVerifyIdle);
             Check(!Views(Page.Content).OfType<Microsoft.Maui.Controls.Shapes.Ellipse>().Any(dot=>dot.AutomationId=="mac-unread-dot"&&dot.IsVisible),"Opening the selected message clears its unread dot after the server read acknowledgement");
             Check(!Views(Page.Content).OfType<Button>().Any(b=>b.AutomationId?.StartsWith("school-tab-")==true),"Mac uses desktop navigation without duplicate mobile bottom tabs");await Capture("mac-messages.png");
             var before=await Page.MacVerifyApi.Get("api/messages?box=sent&offset=0");
@@ -444,7 +446,7 @@ internal static class MacRuntimeChecks
             foreach(var d in drafts)(await Page.MacVerifyArchive()).DeleteDraft(d.GetProperty("id").GetString()!);
             // Settings, AI connection, a switched-off menu and 수강신청.
             await Page.MacVerifySettings();await Wait(()=>Views(Page.Content).OfType<Switch>().Any(t=>t.AutomationId=="mac-setting-dnd"));
-            Check(true,"Mac settings offer sound off, do not disturb and the compact org chart");
+            Check(Views(Page.Content).OfType<Switch>().Any(t=>t.AutomationId=="mac-setting-read-notices"&&t.IsToggled),"Mac settings offer sound off, do not disturb, read notices (on by default) and the compact org chart");
             await Capture("mac-settings.png");
             await Page.MacVerifyAi();await Capture("mac-ai.png");await Page.Navigation.PopAsync();
             await admin.Send("api/admin/features",content:Json(new JsonObject{["name"]="chat",["enabled"]=false}));

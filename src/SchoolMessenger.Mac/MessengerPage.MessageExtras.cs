@@ -155,7 +155,7 @@ public sealed partial class MessengerPage
     // Someone opened a message this teacher sent: a notice with who and which message. 방해 금지 applies as to every notice.
     async Task MacNotifyRead(MessengerApi source, string resource)
     {
-        if (resource.Split(':') is not [var id, var reader] || reader == source.Session.GetProperty("user").GetProperty("id").GetString()) return;
+        if (!MacReadNotices || resource.Split(':') is not [var id, var reader] || reader == source.Session.GetProperty("user").GetProperty("id").GetString()) return;
         var value = await source.Get("api/messages/" + id + "?peek=true");
         var name = value.GetProperty("recipients").EnumerateArray().Where(r => r.GetProperty("id").GetString() == reader).Select(r => r.GetProperty("name").GetString()).FirstOrDefault();
         if (name is null) return;

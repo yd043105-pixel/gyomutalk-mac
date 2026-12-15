@@ -161,7 +161,9 @@ public sealed partial class MessengerPage
             var row=directory[id];var (online,away,phone)=State(row.Person);var position=Field(row.Person,"position")??"";
             var options=new List<string>{"메시지 보내기","파일 보내기"};
             if(MacFeature("chat")&&id!=me)options.Add("채팅하기");
-            if(MacFeature("survey"))options.Add("설문 보내기");
+            // With people ticked, 설문 보내기 goes to them, as on Windows; otherwise to this person.
+            var surveyFor=selection.Count>0?selection.ToArray():[id];
+            if(MacFeature("survey"))options.Add(selection.Count>0?$"설문 보내기 · 선택 {selection.Count}명":"설문 보내기");
             options.Add("주고받은 메시지");options.Add("사용자 정보");options.Add(favorites.Contains(id)?"즐겨찾기 해제":"즐겨찾기 추가");
             var picked=await page.DisplayActionSheetAsync(row.Name+" · "+row.Department,"닫기",null,options.ToArray());
             switch(picked)
@@ -169,7 +171,7 @@ public sealed partial class MessengerPage
                 case "메시지 보내기":await MacCompose(id);break;
                 case "파일 보내기":await MacCompose(id,pickFiles:true);break;
                 case "채팅하기":await Navigation.PopAsync();SelectRail("chat");await MacChat(members:[id]);break;
-                case "설문 보내기":await Navigation.PopAsync();SelectRail("survey");await MacSurveys("sent",null,true,[id]);break;
+                case{} survey when survey.StartsWith("설문 보내기",StringComparison.Ordinal):await Navigation.PopAsync();SelectRail("survey");await MacSurveys("sent",null,true,surveyFor);break;
                 case "주고받은 메시지":await Navigation.PopAsync();macConversationWith=id;macConversationName=row.Name;homeTab="notices";view="conversation";offset=0;await Home();break;
                 case "사용자 정보":
                     var status=online?(away?"자리비움":"온라인"):phone?"휴대폰":"오프라인";
@@ -714,6 +716,20 @@ public sealed partial class MessengerPage
             await MacCompose(selectedIds:everyone,subject:subject,body:quote);
         });replyAll.AutomationId="mac-message-reply-all";ToolTipProperties.SetText(replyAll,"보낸 사람과 함께 받은 사람 모두에게 원문을 붙여 답장합니다");
         reply.Margin=new Thickness(0);var actions=new HorizontalStackLayout{Spacing=8,Margin=new Thickness(24,12),HorizontalOptions=LayoutOptions.End,Children={remove,replyAll,reply}};
+        // A message sent with a survey ("[설문] 제목") leads to that survey, as on Windows.
+        var headline=Field(message,"title")??"";
+        if(MacFeature("survey")&&headline.StartsWith(SurveyAnnouncementPrefix,StringComparison.Ordinal))_=Task.Run(async()=>
+        {
+            try
+            {
+                var found=(await source.Get("api/surveys")).EnumerateArray().FirstOrDefault(s=>Field(s,"ownerId")==sender&&SurveyAnnouncement(Field(s,"title")??"")==headline);
+                if(found.ValueKind!=JsonValueKind.Object)return;
+                var own=Field(found,"ownerId")==me;var surveyId=RowId(found);
+                var caption=own?"설문 결과 보기":Flag(found,"closed")?"설문 보기 · 마감":Flag(found,"answered")?"내 응답 보기":"설문 응답하기";
+                await MainThread.InvokeOnMainThreadAsync(()=>{var open=DesktopButton(caption,async()=>{await Navigation.PopAsync();SelectRail("survey");await MacSurveys(own?"sent":"received",surveyId);},true);open.AutomationId="mac-open-survey";actions.Children.Insert(0,open);});
+            }
+            catch(Exception error)when(error is HttpRequestException or TaskCanceledException or MessengerApiRefusal or JsonException){}
+        });
         grid.Add(actions,0,2);grid.Add(Rule(),0,2);
         if(Field(value,"submissionRequestId") is{} requestId){var collect=DesktopButton("파일 제출 현황",()=>MacWork("submission-requests",requestId));collect.AutomationId="mac-open-submission";collect.Margin=new Thickness(24,12);collect.HorizontalOptions=LayoutOptions.Start;grid.Add(collect,0,2);}
         page.Content=grid;page.AutomationId="mac-message-reader";

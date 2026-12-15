@@ -21,6 +21,8 @@ public sealed partial class MessengerPage
     bool MacFeature(string name)=>!macFeaturesOff.Contains(name);
     static bool MacQuiet{get=>Preferences.Default.Get("mac-quiet",false);set=>Preferences.Default.Set("mac-quiet",value);}
     static bool MacDoNotDisturb{get=>Preferences.Default.Get("mac-dnd",false);set=>Preferences.Default.Set("mac-dnd",value);}
+    // A notice each time someone opens a message this teacher sent; on unless the teacher turns it off.
+    static bool MacReadNotices{get=>Preferences.Default.Get("mac-read-notices",true);set=>Preferences.Default.Set("mac-read-notices",value);}
     string MacUserKey=>api?.Session.ValueKind==JsonValueKind.Object&&api.Session.GetProperty("user") is{ValueKind:JsonValueKind.Object} user?user.GetProperty("id").GetString()??"":"";
     static HashSet<string> MacList(string key)=>Preferences.Default.Get(key,"").Split(',',StringSplitOptions.RemoveEmptyEntries).ToHashSet();
     static void SaveMacList(string key,IEnumerable<string> items)=>Preferences.Default.Set(key,string.Join(',',items));
@@ -75,6 +77,8 @@ public sealed partial class MessengerPage
         hub.On<JsonElement>("SubmissionChanged",_=>OnMain(()=>MacCountWaiting(source)));
         hub.On("FeaturesChanged",()=>OnMain(async()=>{await RefreshMacFeatures(source);await MacCountWaiting(source);}));
         hub.On<JsonElement,long>("TimetableChanged",(_,_)=>OnMain(()=>MacNotifyTimetable(source)));
+        // A swap request of this teacher's was turned down (servers from 0.2.1 send it).
+        hub.On<JsonElement>("SwapDecided",id=>OnMain(()=>MacNotifyRejection(source,id)));
     }
     void MacNotify(string title,string body,string target,string? room=null)
     {
@@ -173,6 +177,15 @@ public sealed partial class MessengerPage
         macSwapNoticeAt=DateTime.UtcNow;var first=waiting[0];
         var where=first.Changes.Length>0?$" · {first.Changes[0].Position.Date} {first.Changes[0].Before.ClassName} {first.Changes[0].Position.Period}교시":"";
         MacNotify(waiting.Length==1?"수업 교체 신청을 확인하세요":$"확인하지 않은 수업 교체 신청 {waiting.Length}건",first.OwnerName+where,"swaps");
+    }
+    // A request of this teacher's that the timetable manager turned down, with the reason when one was given.
+    async Task MacNotifyRejection(MessengerApi source,JsonElement id)
+    {
+        if(id.ValueKind!=JsonValueKind.String||!desktopMenu["timetable"].IsVisible)return;
+        var swap=(await source.Get("api/timetable/swaps")).Deserialize(MobileJson.Default.TimetableSwapArray)!.FirstOrDefault(s=>s.Id==id.GetString()&&s.Owner==MacUserKey&&s.Status=="rejected");
+        if(swap is null||desktopOwner!=source)return;
+        var where=swap.Changes.Length>0?$"{swap.Changes[0].Position.Date} {swap.Changes[0].Before.ClassName} {swap.Changes[0].Position.Period}교시 · ":"";
+        MacNotify("수업 교체 신청이 반려되었습니다",where+(swap.ReviewNote is{Length:>0} note?"사유: "+note:(swap.ReviewerName??"시간표 담당")+" 선생님이 반려했습니다"),"swaps");
     }
     // A banner opens its place. A message being written stays open; the banner is only a reminder then.
     async Task OpenMacNotification(string target,string? room)

@@ -237,7 +237,6 @@ public sealed partial class MessengerPage
             await OfficeDetail(id);if(!Current(source,version))return;
             subject.FontAttributes=FontAttributes.None;fresh.IsVisible=false;
         }
-        var opens=new List<Func<Task>>();
         foreach(var message in found)
         {
             var id=message.GetProperty("id").GetString()!;var label=DesktopTitle(source,message);
@@ -262,7 +261,7 @@ public sealed partial class MessengerPage
             var tap=new TapGestureRecognizer();tap.Tapped+=async(_,_)=>await Run(()=>OpenMessage(id,subject,fresh));border.GestureRecognizers.Add(tap);
             // Right-click deletes without opening, so an unread message stays unread for its sender.
             var rowMenu=new MenuFlyout();var deleteRow=new MenuFlyoutItem{Text="삭제"};deleteRow.Clicked+=async(_,_)=>await Run(()=>MacDelete(source,id));rowMenu.Add(deleteRow);FlyoutBase.SetContextFlyout(border,rowMenu);
-            messages.Add(border);choices.Add((border,id));opens.Add(()=>OpenMessage(id,subject,fresh));
+            messages.Add(border);choices.Add((border,id));
         }
         if(found.Count==0)
         {
@@ -290,7 +289,7 @@ public sealed partial class MessengerPage
         var more=DesktopButton(rows.GetArrayLength()==100?"이전 메시지 더 보기":"새로고침",async()=>{if(rows.GetArrayLength()==100)offset+=100;await DesktopMailbox(search.Text??"");});SubtleButton(more);list.Add(more,0,2);MacShowPane("mail",root);
         _=MacQuietly(async()=>{await MacCountUnread(source);await MacCountWaiting(source);});
         SelectRail(view=="unread"?"received":view);
-        if(opens.Count>0)await opens[0]();
+        // Nothing opens by itself: opening marks a message read and tells its sender, so only the teacher's own click does.
     }
     // 주고받은 메시지: everything this teacher and one colleague sent each other, opened from the org chart.
     string? macConversationWith;string macConversationName="";

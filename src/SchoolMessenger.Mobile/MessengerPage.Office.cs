@@ -29,9 +29,15 @@ public sealed partial class MessengerPage
         Action("첫 설정 마치기",async()=>
         {
             if(password.Text!=confirm.Text)throw new InvalidOperationException("비밀번호 확인이 일치하지 않습니다.");
-            try{await source.Send("api/activate",new StaffActivation(password.Text??""));}
+            var chosen=password.Text??"";
+            try{await source.Send("api/activate",new StaffActivation(chosen));}
             finally{password.Text=confirm.Text="";}
-            source.Remember=false;await source.Refresh();source.Dispose();api=null;Login();feedback.Text="설정을 마쳤습니다. 방금 정한 비밀번호로 로그인하세요.";
+            // The server ends the first session once the personal password is set: signing in again with it here goes straight on.
+            var login=source.Session.GetProperty("user").GetProperty("username").GetString()??"";var remember=source.Remember;
+            source.Dispose();var fresh=new MessengerApi(source.Address.AbsoluteUri,source.Office);api=fresh;fresh.Invalidated+=()=>{if(api==fresh)Invalidate(fresh.Ended);};
+            try{await fresh.Login(login,chosen,remember);}
+            catch(Exception error)when(error is not OperationCanceledException){fresh.Dispose();api=null;Login();feedback.Text="설정을 마쳤습니다. 방금 정한 비밀번호로 로그인하세요.";return;}
+            epoch++;homeTab="home";offset=0;child="";unread=false;await Home();
         },true);
         Action("로그아웃",async()=>{try{await source.Logout();}finally{source.Dispose();api=null;Login();}});
     }

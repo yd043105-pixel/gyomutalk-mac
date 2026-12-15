@@ -165,7 +165,7 @@ public sealed partial class MessengerPage
             anonymousNote.TextColor=Muted;stack.Add(anonymousNote);
             stack.Add(Text("문항",12,true));
             var questions=new VerticalStackLayout{Spacing=8};stack.Add(questions);
-            var asked=new List<(Entry Text,Picker Kind,CheckBox Required,Editor Options,View Card)>();
+            var asked=new List<(Entry Text,Picker Kind,CheckBox Required,Func<string[]> Options,View Card)>();
             void AddQuestion()
             {
                 if(asked.Count>=20){feedback.Text="문항은 최대 20개입니다.";return;}
@@ -176,14 +176,34 @@ public sealed partial class MessengerPage
                 var kind=new Picker{ClassId="school-field",ItemsSource=new[]{"객관식","주관식"},SelectedIndex=0,WidthRequest=130};
                 var required=new CheckBox{IsChecked=true,Color=Blue,VerticalOptions=LayoutOptions.Center};
                 panel.Add(new HorizontalStackLayout{Spacing=10,Children={DesktopPanel(kind,4),required,Mid(Text("필수 응답",13))}});
-                var hint=Text("선택지 · 한 줄에 하나씩",11);hint.TextColor=Muted;panel.Add(hint);
-                var options=new Editor{Text="찬성\n반대",HeightRequest=70,MaxLength=4200,FontSize=14,BackgroundColor=Colors.Transparent,AutoSize=EditorAutoSizeOption.Disabled};var optionsBox=DesktopPanel(options,6);panel.Add(optionsBox);
-                kind.SelectedIndexChanged+=(_,_)=>hint.IsVisible=optionsBox.IsVisible=kind.SelectedIndex==0;
-                var entry=(text,kind,required,options,(View)card);asked.Add(entry);questions.Add(card);
+                var hint=Text("선택지",11);hint.TextColor=Muted;panel.Add(hint);
+                // One box per choice, as on Windows: ‘+ 선택지 추가’, ✕ on each (two always stay), Return starts the next one.
+                var choices=new VerticalStackLayout{Spacing=4};panel.Add(choices);
+                var addChoice=DesktopButton("+ 선택지 추가");SubtleButton(addChoice);addChoice.HorizontalOptions=LayoutOptions.Start;panel.Add(addChoice);
+                var boxes=new List<(Entry Box,Button Remove,View Row)>();
+                void Renumber(){addChoice.IsEnabled=boxes.Count<20;foreach(var b in boxes)b.Remove.IsEnabled=boxes.Count>2;}
+                Entry? AddChoice(string value,int at)
+                {
+                    if(boxes.Count>=20){feedback.Text="선택지는 최대 20개입니다.";return null;}
+                    var box=new Entry{ClassId="school-field",Text=value,MaxLength=200,FontSize=14,Placeholder="선택지"};
+                    var cut=DesktopButton("✕");SubtleButton(cut);ToolTipProperties.SetText(cut,"이 선택지 지우기");
+                    var row=new Grid{ColumnDefinitions={new(GridLength.Auto),new(GridLength.Star),new(GridLength.Auto)},ColumnSpacing=8};
+                    var mark=Text("○",14);mark.TextColor=Faint;mark.VerticalOptions=LayoutOptions.Center;row.Add(mark);row.Add(DesktopPanel(box,4),1);row.Add(cut,2);
+                    var choice=(box,cut,(View)row);
+                    box.Completed+=(_,_)=>AddChoice("",boxes.IndexOf(choice)+1)?.Focus();
+                    cut.Clicked+=(_,_)=>{if(boxes.Count<=2)return;boxes.Remove(choice);choices.Remove(row);Renumber();};
+                    if(at<0||at>boxes.Count){boxes.Add(choice);choices.Add(row);}else{boxes.Insert(at,choice);choices.Insert(at,row);}
+                    Renumber();return box;
+                }
+                AddChoice("찬성",-1);AddChoice("반대",-1);
+                addChoice.Clicked+=(_,_)=>AddChoice("",-1)?.Focus();
+                kind.SelectedIndexChanged+=(_,_)=>hint.IsVisible=choices.IsVisible=addChoice.IsVisible=kind.SelectedIndex==0;
+                var entry=(text,kind,required,(Func<string[]>)(()=>boxes.Select(b=>b.Box.Text?.Trim()??"").Where(o=>o.Length>0).ToArray()),(View)card);asked.Add(entry);questions.Add(card);
                 remove.Clicked+=(_,_)=>{asked.Remove(entry);questions.Remove(card);};
             }
             AddQuestion();
             var more=DesktopButton("문항 추가",()=>{AddQuestion();return Task.CompletedTask;});more.HorizontalOptions=LayoutOptions.Start;stack.Add(more);
+            var notify=new CheckBox{IsChecked=true,Color=Blue,VerticalOptions=LayoutOptions.Center,AutomationId="mac-survey-notify"};
             var post=DesktopButton("게시",async()=>
             {
                 if(day.Date is not{} date||time.Time is not{} at)throw new InvalidOperationException("마감일과 시간을 확인하세요.");
@@ -192,15 +212,25 @@ public sealed partial class MessengerPage
                 var items=new JsonArray(asked.Select(q=>(JsonNode?)new JsonObject
                 {
                     ["text"]=q.Text.Text?.Trim()??"",["kind"]=q.Kind.SelectedIndex==0?"choice":"text",["required"]=q.Required.IsChecked,
-                    ["options"]=new JsonArray(q.Kind.SelectedIndex==0?(q.Options.Text??"").Split('\n').Select(o=>o.Trim()).Where(o=>o.Length>0).Select(o=>(JsonNode?)JsonValue.Create(o)).ToArray():[])
+                    ["options"]=new JsonArray(q.Kind.SelectedIndex==0?q.Options().Select(o=>(JsonNode?)JsonValue.Create(o)).ToArray():[])
                 }).ToArray());
                 var made=await MacSend(source,"api/surveys",new JsonObject{["title"]=title.Text??"",["description"]=about.Text??"",["deadline"]=deadline,["questions"]=items,
                     ["targetIds"]=new JsonArray(chosen.Select(t=>(JsonNode?)JsonValue.Create(t)).ToArray()),["all"]=everyone.IsChecked,["anonymous"]=anonymous.IsChecked});
-                await MacSurveys("sent",Field(made,"id"));feedback.Text="설문을 보냈습니다.";
+                // The same people get a message about it; a message that fails leaves the survey posted.
+                string? failed=null;
+                if(notify.IsChecked)
+                {
+                    var body=((about.Text??"").Trim().Length>0?(about.Text??"").Trim()+"\n\n":"")+$"마감: {date.Date+at:yyyy.MM.dd HH:mm}\n왼쪽 메뉴의 ‘설문’에서 응답해 주세요.";
+                    try{await MacSend(source,"api/messages",new JsonObject{["clientId"]=Guid.NewGuid().ToString(),["title"]=SurveyAnnouncement(title.Text??""),["body"]=body,
+                        ["recipientIds"]=new JsonArray((everyone.IsChecked?[]:chosen.ToArray()).Select(t=>(JsonNode?)JsonValue.Create(t)).ToArray()),["attachmentIds"]=new JsonArray(),["all"]=everyone.IsChecked});}
+                    catch(Exception error){failed=error.Message;}
+                }
+                await MacSurveys("sent",Field(made,"id"));
+                feedback.Text=failed is not null?"설문은 보냈지만 알림 메시지는 보내지 못했습니다. "+failed:notify.IsChecked?"설문과 알림 메시지를 보냈습니다.":"설문을 보냈습니다.";
             },true);
             post.AutomationId="mac-survey-post";post.HorizontalOptions=LayoutOptions.Start;
             var cancel=DesktopButton("취소",()=>MacSurveys(box));
-            stack.Add(new HorizontalStackLayout{Spacing=8,Margin=new Thickness(0,8,0,0),Children={post,cancel}});
+            stack.Add(new HorizontalStackLayout{Spacing=8,Margin=new Thickness(0,8,0,0),Children={post,cancel,notify,Mid(Text("메시지로도 알리기",13))}});
             return new ScrollView{Content=stack};
         }
         macSurveyChanged=async id=>{if(!Current(source,version))return;await LoadList();if(id==current&&detail.Content is ScrollView)await Show(id);};
@@ -211,6 +241,9 @@ public sealed partial class MessengerPage
         if(first is not null)await Show(first);
         else{var empty=new VerticalStackLayout{Spacing=10,VerticalOptions=LayoutOptions.Center,HorizontalOptions=LayoutOptions.Center};empty.Add(EmptyArt("Survey"));var hint=Text("왼쪽에서 설문을 선택하거나 새 설문을 만드세요",13);hint.TextColor=Muted;empty.Add(hint);detail.Content=empty;}
     }
+    // The title of the message sent with a survey; a message with this title leads back to it (same as Windows).
+    const string SurveyAnnouncementPrefix="[설문] ";
+    static string SurveyAnnouncement(string title){var subject=SurveyAnnouncementPrefix+title.Trim();return subject.Length>200?subject[..200]:subject;}
     static string SurveyCsv(JsonElement results)
     {
         static string Cell(string value){var lead=value.TrimStart();if(lead.StartsWith('=')||lead.StartsWith('+')||lead.StartsWith('-')||lead.StartsWith('@'))value="'"+value;return "\""+value.Replace("\"","\"\"")+"\"";}
