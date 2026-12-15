@@ -14,16 +14,21 @@ public sealed partial class MessengerPage
         stack.Add(Text("특별실 예약",23,true));stack.Add(Text("1~7교시는 교시로, 7교시가 끝난 16:40부터 23:50까지는 야간 시각을 직접 정해 예약합니다.",13));
         var title=new Entry{Placeholder="예약 제목",MaxLength=200,Text=existing?.GetProperty("title").GetString()};stack.Add(Card(title,10));
         var date=new DatePicker{Date=start.Date,Format="yyyy.MM.dd"};stack.Add(Text("예약 날짜 · 한국 시간",12,true));stack.Add(Card(date,8));
-        var grade=new Picker{Title="학년",ItemsSource=new[]{"1학년","2학년","3학년"},SelectedIndex=existing is{} value&&value.TryGetProperty("grade",out var g)?Math.Clamp(g.GetInt32()-1,0,2):0};stack.Add(Card(grade,8));
+        // Several grades can share one booking (1·2학년 합동); its lessons run from the earliest grade's start to the latest grade's end.
+        var saved=existing is{} value?SchoolDay.Grades(value.TryGetProperty("grades",out var list)&&list.ValueKind==JsonValueKind.Array?list.EnumerateArray().Select(x=>x.GetInt32()).Where(x=>x is>=1 and<=3).ToArray():null,value.TryGetProperty("grade",out var g)&&g.ValueKind==JsonValueKind.Number&&g.GetInt32() is>=1 and<=3?g.GetInt32():1):[1];
+        var gradeChecks=Enumerable.Range(1,3).Select(n=>new CheckBox{IsChecked=saved.Contains(n)}).ToArray();
+        var gradeRow=new FlexLayout{Wrap=Microsoft.Maui.Layouts.FlexWrap.Wrap};for(var n=0;n<3;n++){SemanticProperties.SetDescription(gradeChecks[n],(n+1)+"학년");gradeRow.Add(new HorizontalStackLayout{Margin=new Thickness(0,0,14,0),Children={gradeChecks[n],Text((n+1)+"학년",13)}});}
+        var grade=new VerticalStackLayout{Spacing=4,Children={Text("학년 · 여러 학년을 함께 고를 수 있습니다",12,true),gradeRow}};
+        int[] Grades()=>Enumerable.Range(1,3).Where(n=>gradeChecks[n-1].IsChecked).ToArray();
         var first=new Picker{Title="시작 교시"};var last=new Picker{Title="마지막 교시"};SchoolPeriod[] periods=[];
         void Choices()
         {
             var oldFirst=first.SelectedIndex>=0&&first.SelectedIndex<periods.Length?periods[first.SelectedIndex].Number:0;var oldLast=last.SelectedIndex>=0&&last.SelectedIndex<periods.Length?periods[last.SelectedIndex].Number:0;
-            periods=SchoolDay.Lessons(Math.Clamp(grade.SelectedIndex+1,1,3),7);first.ItemsSource=last.ItemsSource=periods.Select(p=>p.Name).ToArray();
+            periods=SchoolDay.Lessons(Grades() is{Length:>0} chosen?chosen:[1],7);first.ItemsSource=last.ItemsSource=periods.Select(p=>p.Name).ToArray();
             first.SelectedIndex=Math.Max(0,Array.FindIndex(periods,p=>oldFirst>0?p.Number==oldFirst:p.Start==start.ToString("HH:mm")));
             last.SelectedIndex=Math.Max(first.SelectedIndex,Array.FindIndex(periods,p=>oldLast>0?p.Number==oldLast:p.End==end.ToString("HH:mm")));
         }
-        grade.SelectedIndexChanged+=(_,_)=>Choices();Choices();
+        foreach(var check in gradeChecks)check.CheckedChanged+=(_,_)=>Choices();Choices();
         // 교시로 / 야간: the evening is booked by the clock in 10-minute steps.
         var night=existing is{} wasNight?SchoolDay.IsNight(wasNight.GetProperty("start").GetInt64()):false;
         var times=SchoolDay.NightTimes();var from=new Picker{Title="시작 시각",ItemsSource=times[..^1]};var until=new Picker{Title="끝 시각",ItemsSource=times[1..]};
@@ -45,8 +50,8 @@ public sealed partial class MessengerPage
                 if(date.Date is not{} day||room.SelectedIndex<0)throw new InvalidOperationException("날짜와 특별실을 고르세요.");
                 string begin,finish;
                 if(night){if(from.SelectedIndex<0||until.SelectedIndex<0||string.CompareOrdinal((string)from.SelectedItem,(string)until.SelectedItem)>=0)throw new InvalidOperationException("끝 시각을 시작 시각보다 늦게 정하세요.");begin=(string)from.SelectedItem;finish=(string)until.SelectedItem;}
-                else{if(grade.SelectedIndex<0||first.SelectedIndex<0||last.SelectedIndex<first.SelectedIndex)throw new InvalidOperationException("마지막 교시를 시작 교시와 같거나 뒤로 고르세요.");begin=periods[first.SelectedIndex].Start;finish=periods[last.SelectedIndex].End;}
-                var packet=new OfficeBookingRequest(client,rooms[room.SelectedIndex].GetProperty("id").GetString()!,title.Text??"",SchoolDay.Timestamp(day,begin),SchoolDay.Timestamp(day,finish),existing?.GetProperty("revision").GetInt32()??0,Math.Max(1,grade.SelectedIndex+1));
+                else{if(Grades().Length==0)throw new InvalidOperationException("학년을 하나 이상 고르세요.");if(first.SelectedIndex<0||last.SelectedIndex<first.SelectedIndex)throw new InvalidOperationException("마지막 교시를 시작 교시와 같거나 뒤로 고르세요.");begin=periods[first.SelectedIndex].Start;finish=periods[last.SelectedIndex].End;}
+                var packet=new OfficeBookingRequest(client,rooms[room.SelectedIndex].GetProperty("id").GetString()!,title.Text??"",SchoolDay.Timestamp(day,begin),SchoolDay.Timestamp(day,finish),existing?.GetProperty("revision").GetInt32()??0,(Grades() is{Length:>0} picked?picked:[1])[0],Grades() is{Length:>0} all?all:[1]);
                 await source.Send("api/office/bookings"+(existing is{} oldRow?"/"+oldRow.GetProperty("id").GetString():""),packet);if(!Current(source,version))return;await Navigation.PopAsync();await refresh();
             }
             catch(Exception e){if(Current(source,version))error.Text=e.Message;}finally{if(Current(source,version)){page.Content.IsEnabled=true;save.IsEnabled=true;}}

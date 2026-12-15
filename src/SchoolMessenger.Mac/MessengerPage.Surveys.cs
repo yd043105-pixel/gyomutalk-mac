@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Maui.Controls.Shapes;
+using SchoolMessenger.Contracts;
 
 namespace SchoolMessenger.Mobile;
 
@@ -35,7 +36,7 @@ public sealed partial class MessengerPage
             {
                 var id=RowId(survey);var closed=Flag(survey,"closed");var answered=Flag(survey,"answered");
                 var count=$"{survey.GetProperty("responseCount").GetInt32()}/{survey.GetProperty("targetCount").GetInt32()}명";
-                var status=box=="sent"?$"{(closed?"종료":"진행 중")} · 응답 {count}":$"{Field(survey,"ownerName")} · {(closed?"종료":answered?"응답 완료":"미응답")} · {count}";
+                var status=box=="sent"?$"{(closed?"종료":"진행 중")} · 응답 {count}":$"{Field(survey,"ownerName")} · {(closed?"종료":answered?"응답 완료":"미응답")}";
                 var words=new VerticalStackLayout{Spacing=3};
                 var titleRow=new HorizontalStackLayout{Spacing=6};
                 if(Flag(survey,"anonymous")){var tag=Text("익명",10,true);tag.TextColor=Blue;titleRow.Add(new Border{Content=tag,BackgroundColor=Pale,StrokeThickness=0,StrokeShape=new RoundRectangle{CornerRadius=8},Padding=new Thickness(6,1),VerticalOptions=LayoutOptions.Center});}
@@ -59,7 +60,12 @@ public sealed partial class MessengerPage
             var anonymous=Flag(survey,"anonymous");var closed=Flag(survey,"closed");var canAnswer=Flag(survey,"canAnswer")&&!closed;var answered=Flag(survey,"answered");var own=Field(survey,"ownerId")==me;
             var heading=Text(Field(survey,"title")??"",22,true);heading.AutomationId="mac-survey-title";stack.Add(heading);
             var deadline=Text(DateTimeOffset.FromUnixTimeMilliseconds(survey.GetProperty("deadline").GetInt64()).ToOffset(TimeSpan.FromHours(9)).ToString("yyyy.MM.dd HH:mm",CultureInfo.InvariantCulture)+" 마감 · "+(closed?"종료":"진행 중"),12);deadline.TextColor=Muted;stack.Add(deadline);
-            if(Field(survey,"description") is{Length:>0} about)stack.Add(Text(about,14));
+            // The notice as it was written: bold, colours, tables and pictures, as a message shows them.
+            if(Field(survey,"description") is{Length:>0} about)
+            {
+                var look=survey.TryGetProperty("format",out var written)&&written.ValueKind==JsonValueKind.Object?JsonSerializer.Deserialize(written.GetRawText(),MobileJson.Default.MessageFormat):null;
+                stack.Add(MacBody(about,look,source,MessageFormatRules.Images(look).ToHashSet()));
+            }
             var notice=Text(anonymous?"익명 설문입니다. 누가 어떤 답을 했는지 게시자도, 서버 관리자도 알 수 없습니다. 제출한 답은 고칠 수 없습니다.":"기명 설문입니다. 작성자는 응답자와 답변을 확인할 수 있습니다.",12);
             stack.Add(DesktopPanel(notice,12,anonymous?Pale:Subtle));
             var fields=new List<Func<string>>();
@@ -102,6 +108,17 @@ public sealed partial class MessengerPage
             stack.Add(Rule());
             var resultHead=new Grid{ColumnDefinitions={new(GridLength.Star),new(GridLength.Auto)},ColumnSpacing=8,Margin=new Thickness(0,8,0,0)};resultHead.Add(Text("응답 결과",18,true));
             var buttons=new HorizontalStackLayout{Spacing=6};resultHead.Add(buttons,1);
+            // Only those who have not answered yet get a short reminder that opens the survey.
+            if(!closed)buttons.Add(DesktopButton("안 한 사람에게 알림",async()=>
+            {
+                var pending=(await source.Get($"api/surveys/{id}/pending")).EnumerateArray().Select(x=>x.GetString()!).ToArray();
+                if(pending.Length==0){await DisplayAlertAsync("다시 알리기","모두 응답했습니다.","확인");return;}
+                if(!await DisplayAlertAsync("다시 알리기",$"아직 응답하지 않은 {pending.Length}명에게 알림 메시지를 다시 보낼까요?","보내기","취소"))return;
+                var due=DateTimeOffset.FromUnixTimeMilliseconds(survey.GetProperty("deadline").GetInt64()).ToOffset(TimeSpan.FromHours(9)).ToString("yyyy.MM.dd HH:mm",CultureInfo.InvariantCulture);
+                await MacSend(source,"api/messages",new JsonObject{["clientId"]=Guid.NewGuid().ToString(),["title"]=SurveyAnnouncement(Field(survey,"title")??""),["body"]=$"아직 응답하지 않은 설문입니다.\n마감: {due}\n왼쪽 메뉴의 ‘설문’에서 응답해 주세요.",
+                    ["recipientIds"]=new JsonArray(pending.Select(t=>(JsonNode?)JsonValue.Create(t)).ToArray()),["attachmentIds"]=new JsonArray(),["all"]=false});
+                await DisplayAlertAsync("다시 알리기",$"응답하지 않은 {pending.Length}명에게 알림 메시지를 보냈습니다.","확인");
+            }));
             if(!closed)buttons.Add(DesktopButton("설문 종료",async()=>
             {
                 if(!await DisplayAlertAsync("설문 종료","설문을 종료하면 응답을 받거나 수정할 수 없습니다. 종료하시겠습니까?","설문 종료","취소"))return;

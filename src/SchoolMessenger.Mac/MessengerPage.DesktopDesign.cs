@@ -90,7 +90,7 @@ public sealed partial class MessengerPage
         }
         var links=new VerticalStackLayout{Spacing=2};
         links.Add(Link("people","조직도","조직도 · 교직원","rail_tree",()=>MacPeople()));
-        links.Add(Link("received","받은함","받은 메시지","rail_mail",async()=>{homeTab="notices";view="received";offset=0;await Home();}));
+        links.Add(Link("received","받은함","받은 메시지","rail_mail",async()=>{homeTab="notices";view="received";offset=0;macPinned.Clear();await Home();}));
         links.Add(Link("sent","보낸함","보낸 메시지","rail_send",async()=>{homeTab="notices";view="sent";offset=0;await Home();}));
         links.Add(Link("compose","새 메시지","새 메시지 쓰기","rail_add",()=>MacCompose()));
         links.Add(Link("chat","채팅","채팅","rail_chat",()=>MacChat()));
@@ -191,14 +191,26 @@ public sealed partial class MessengerPage
         if(key!="survey")macSurveyChanged=null;
         desktopContent.Content=content;
     }
+    // Unread when the list came in: they lead 받은 메시지, oldest first, until the list is opened again, so a message being
+    // read does not jump away. There is no 미확인 box any more; opening one took it off its own list.
+    readonly HashSet<string> macPinned=[];
     async Task DesktopMailbox(string query="")
     {
         var source=api!;var version=epoch;
+        if(view=="unread")view="received";
         if(view=="conversation"&&macConversationWith is null)view="received";
         var person=view=="conversation"?"&person="+Uri.EscapeDataString(macConversationWith!):"";
         var rows=await source.Get("api/messages?box="+view+"&offset="+offset+"&q="+Uri.EscapeDataString(query)+person);if(!Current(source,version))return;
         _=SynchronizeDesktopArchive(source);
         var found=rows.EnumerateArray().ToList();if(offset==0&&query.Trim().Length>0)found.AddRange(LocalMatches(source,query.Trim()).Where(m=>found.All(r=>r.GetProperty("id").GetString()!=m.GetProperty("id").GetString())));
+        if(view=="received")
+        {
+            if(offset==0){var waiting=await source.Get("api/messages?box=unread&offset=0&q="+Uri.EscapeDataString(query));if(!Current(source,version))return;found.AddRange(waiting.EnumerateArray().Where(m=>found.All(r=>r.GetProperty("id").GetString()!=m.GetProperty("id").GetString())));}
+            var self=source.Session.GetProperty("user").GetProperty("id").GetString();
+            foreach(var m in found)if(m.GetProperty("readAt").ValueKind==JsonValueKind.Null&&Field(m,"senderId")!=self)macPinned.Add(m.GetProperty("id").GetString()!);
+            bool Pinned(JsonElement m)=>macPinned.Contains(m.GetProperty("id").GetString()!);
+            found=found.OrderByDescending(Pinned).ThenBy(m=>Pinned(m)?m.GetProperty("createdAt").GetInt64():-m.GetProperty("createdAt").GetInt64()).ToList();
+        }
         var root=new Grid{RowDefinitions={new(GridLength.Auto),new(GridLength.Star)},BackgroundColor=Surface};
         var search=new Entry{ClassId="school-field",Placeholder="제목 · 본문 · 보낸 사람",Text=query,FontSize=15,MaxLength=200,ReturnType=ReturnType.Search};search.Completed+=async(_,_)=>await Run(()=>DesktopMailbox(search.Text??""));
         // Windows MailboxWindow: title and the user's presence, then underlined box tabs over a hairline.
@@ -210,12 +222,12 @@ public sealed partial class MessengerPage
         if(desktopStatus.Parent is Grid oldToolbar)oldToolbar.Remove(desktopStatus);toolbar.Add(desktopStatus,2);
         var compose=DesktopButton("새 메시지",()=>MacCompose(),true);compose.VerticalOptions=LayoutOptions.Center;toolbar.Add(compose,3);header.Add(toolbar);
         var tabs=new HorizontalStackLayout{Spacing=6,Margin=new Thickness(-6,8,0,0)};
-        var boxes=new List<(string,string)>{("received","받은 메시지"),("unread","미확인"),("sent","보낸 메시지")};
+        var boxes=new List<(string,string)>{("received","받은 메시지"),("sent","보낸 메시지")};
         if(view=="conversation")boxes.Add(("conversation","주고받은 메시지 · "+macConversationName));
         foreach(var (key,label) in boxes)
         {
             var selected=view==key;
-            var tab=DesktopButton(label,async()=>{view=key;offset=0;await DesktopMailbox(search.Text??"");});
+            var tab=DesktopButton(label,async()=>{view=key;offset=0;macPinned.Clear();await DesktopMailbox(search.Text??"");});
             tab.AutomationId="mac-filter-"+key;tab.BorderWidth=0;tab.BackgroundColor=Colors.Transparent;tab.FontSize=15;tab.Padding=new Thickness(8,6);tab.MinimumHeightRequest=0;
             tab.TextColor=selected?Blue:Muted;tab.FontAttributes=selected?FontAttributes.Bold:FontAttributes.None;
             var cell=new VerticalStackLayout();cell.Add(tab);cell.Add(new BoxView{HeightRequest=2,Color=selected?Blue:Colors.Transparent,Margin=new Thickness(6,0)});tabs.Add(cell);
