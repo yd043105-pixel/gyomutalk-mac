@@ -444,7 +444,7 @@ internal static class MacRuntimeChecks
             var drafts=(await Page.MacVerifyArchive()).Drafts();
             Check(drafts.Any(d=>d.GetProperty("body").GetString()=="임시저장 확인용 가상 본문"),"Leaving the Mac composer keeps a sealed draft");
             foreach(var d in drafts)(await Page.MacVerifyArchive()).DeleteDraft(d.GetProperty("id").GetString()!);
-            // Settings, AI connection, a switched-off menu and 수강신청.
+            // Settings, AI connection, a switched-off menu and no 수강신청.
             await Page.MacVerifySettings();await Wait(()=>Views(Page.Content).OfType<Switch>().Any(t=>t.AutomationId=="mac-setting-dnd"));
             Check(Views(Page.Content).OfType<Switch>().Any(t=>t.AutomationId=="mac-setting-read-notices"&&t.IsToggled),"Mac settings offer sound off, do not disturb, read notices (on by default) and the compact org chart");
             await Capture("mac-settings.png");
@@ -455,10 +455,10 @@ internal static class MacRuntimeChecks
             await admin.Send("api/admin/features",content:Json(new JsonObject{["name"]="chat",["enabled"]=true}));
             await Wait(()=>Page.MacVerifyRail("chat"));
             await admin.Send("api/admin/office/permissions",content:Json(new JsonObject{["userId"]=admin.Session.GetProperty("user").GetProperty("id").GetString(),["calendarManager"]=true,["roomManager"]=true,["courseManager"]=true}));
-            await Page.MacVerifyCourses("rounds");await Task.Delay(800);await Capture("mac-courses.png");
-            await Page.MacVerifyCourses("connect");await Wait(()=>Views(Page.MacVerifyContent!).OfType<Entry>().Any(e=>e.AutomationId=="mac-course-url"));
-            Check(true,"Mac 수강신청 shows rounds and the Google connection steps");
-            await Capture("mac-courses-connect.png");
+            // From 0.2.2 the server offers 특별활동 신청 (Windows only) in place of 수강신청, so Mac keeps the old menu hidden even for the duty.
+            await admin.Send("api/admin/features",content:Json(new JsonObject{["name"]="chat",["enabled"]=false}));await Wait(()=>!Page.MacVerifyRail("chat"));
+            await admin.Send("api/admin/features",content:Json(new JsonObject{["name"]="chat",["enabled"]=true}));await Wait(()=>Page.MacVerifyRail("chat"));
+            Check(!Page.MacVerifyRail("courses"),"Mac hides the old 수강신청 menu on a server that offers 특별활동 신청 instead");
             await Page.MacVerifyLogout();
             Check(!Page.MacVerifyConnected,"Logout closes the desktop connection");
             Check(Page.MacVerifyReader is null&&!Views(Page.Content).OfType<Button>().Any(b=>b.AutomationId?.StartsWith("mac-message-")==true),"Logout removes the message reader and restores the login screen");
