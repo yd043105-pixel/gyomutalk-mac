@@ -138,8 +138,8 @@ public sealed partial class MessengerPage
             if(nameless){var caution=Text("응답자가 적거나 결과를 실시간으로 지켜보면, 답변 내용과 응답 시점만으로 누구인지 짐작될 수 있습니다.",11);caution.TextColor=Faint;stack.Add(caution);}
             var asked=result.GetProperty("questions").EnumerateArray().ToArray();
             // Who has not answered yet, on a named survey; a server older than this list shows no 미응답 group.
-            string[]? pending=null;
-            if(!nameless)try{pending=(await source.Get($"api/surveys/{id}/pending")).EnumerateArray().Select(x=>x.GetString()!).ToArray();}catch(Exception error) when(error is not OperationCanceledException){}
+            string[]? waiting=null;
+            if(!nameless)try{waiting=(await source.Get($"api/surveys/{id}/pending")).EnumerateArray().Select(x=>x.GetString()!).ToArray();}catch(Exception error) when(error is not OperationCanceledException){}
             if(current!=id||!Current(source,version))return;
             string Answer(JsonElement response,int index)=>response.GetProperty("answers").EnumerateArray().ElementAtOrDefault(index).ValueKind==JsonValueKind.String?response.GetProperty("answers")[index].GetString()!:"";
             for(var i=0;i<asked.Length;i++)
@@ -162,15 +162,15 @@ public sealed partial class MessengerPage
                     var index=i;
                     var groups=new List<(string Label,string[] Lines)>{($"전체 {responses.Length}",responses.Select(r=>$"{Field(r,"name")} · {Field(r,"department")}: {Answer(r,index)}").ToArray())};
                     groups.AddRange(question.GetProperty("options").EnumerateArray().Select(o=>o.GetString()??"").Select(o=>{var who=responses.Where(r=>Answer(r,index)==o).ToArray();return ($"{o} {who.Length}",who.Select(r=>$"{Field(r,"name")} · {Field(r,"department")}").ToArray());}));
-                    if(pending is not null)groups.Add(($"미응답 {pending.Length}",pending.Select(p=>people.FirstOrDefault(x=>RowId(x)==p) is {ValueKind:JsonValueKind.Object} person?$"{Field(person,"name")} · {Field(person,"department")}":"목록에 없는 교직원").ToArray()));
-                    var chips=new FlexLayout{Wrap=Microsoft.Maui.Layouts.FlexWrap.Wrap,Margin=new Thickness(0,6,0,0)};var names=new VerticalStackLayout{Spacing=6};var buttons=new List<Button>();
+                    if(waiting is not null)groups.Add(($"미응답 {waiting.Length}",waiting.Select(p=>people.FirstOrDefault(x=>RowId(x)==p) is {ValueKind:JsonValueKind.Object} person?$"{Field(person,"name")} · {Field(person,"department")}":"목록에 없는 교직원").ToArray()));
+                    var chips=new FlexLayout{Wrap=Microsoft.Maui.Layouts.FlexWrap.Wrap,Margin=new Thickness(0,6,0,0)};var names=new VerticalStackLayout{Spacing=6};var chipButtons=new List<Button>();
                     void Pick(int g)
                     {
-                        for(var k=0;k<buttons.Count;k++)Chip(buttons[k],k==g);
+                        for(var k=0;k<chipButtons.Count;k++)Chip(chipButtons[k],k==g);
                         names.Clear();foreach(var line in groups[g].Lines)names.Add(Text(line,13));
                         if(groups[g].Lines.Length==0){var none=Text(g==0?"아직 응답이 없습니다.":"해당하는 사람이 없습니다.",12);none.TextColor=Faint;names.Add(none);}
                     }
-                    for(var g=0;g<groups.Count;g++){var k=g;var chip=DesktopButton(groups[g].Label,()=>{Pick(k);return Task.CompletedTask;});chip.Margin=new Thickness(0,0,6,6);chip.AutomationId="mac-survey-group-"+i+"-"+g;buttons.Add(chip);chips.Add(chip);}
+                    for(var g=0;g<groups.Count;g++){var k=g;var chip=DesktopButton(groups[g].Label,()=>{Pick(k);return Task.CompletedTask;});chip.Margin=new Thickness(0,0,6,6);chip.AutomationId="mac-survey-group-"+i+"-"+g;chipButtons.Add(chip);chips.Add(chip);}
                     block.Add(chips);block.Add(names);Pick(0);
                     stack.Add(DesktopPanel(block,14));continue;
                 }
