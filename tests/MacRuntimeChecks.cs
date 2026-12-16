@@ -278,8 +278,8 @@ internal static class MacRuntimeChecks
             var people=await Page.MacVerifyApi.Get("api/users");var self=people.EnumerateArray().Single(p=>p.GetProperty("id").GetString()==Page.MacVerifyApi.Session.GetProperty("user").GetProperty("id").GetString());
             Check(self.GetProperty("online").GetBoolean()&&!self.GetProperty("mobile").GetBoolean(),"Server reports Mac as desktop online, without a phone lease");
             // The workspace is drawn again after the timetable comes back; wait for it as the other checks do.
-            await Wait(()=>Page.MacVerifyReader?.Content is Border&&Views(Page.Content).OfType<Button>().Any(b=>b.AutomationId=="mac-filter-unread"));
-            Check(Page.MacVerifyReader?.Content is Border&&Views(Page.Content).OfType<Button>().Any(b=>b.AutomationId=="mac-filter-unread"),"Desktop message list and an empty reader remain side by side with a native unread filter: no message opens (and is marked read) by itself");
+            await Wait(()=>Page.MacVerifyReader?.Content is Border&&Views(Page.Content).OfType<Button>().Any(b=>b.AutomationId=="mac-filter-received"));
+            Check(Page.MacVerifyReader?.Content is Border&&Views(Page.Content).OfType<Button>().Any(b=>b.AutomationId=="mac-filter-received"),"Desktop message list and an empty reader remain side by side with the 받은 메시지 tab (no separate unread tab): no message opens (and is marked read) by itself");
             var firstMessage=Views(Page.Content).OfType<Button>().First(b=>b.ClassId=="school-story"&&b.AutomationId?.StartsWith("mac-message-",StringComparison.Ordinal)==true);
             ((IButtonController)firstMessage).SendClicked();await Wait(()=>Page.MacVerifyReader?.Content is Grid&&Page.MacVerifyIdle);
             Check(!Views(Page.Content).OfType<Microsoft.Maui.Controls.Shapes.Ellipse>().Any(dot=>dot.AutomationId=="mac-unread-dot"&&dot.IsVisible),"Opening the selected message clears its unread dot after the server read acknowledgement");
