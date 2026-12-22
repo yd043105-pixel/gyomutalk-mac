@@ -468,7 +468,8 @@ public sealed partial class MessengerPage
         }
 
         // 교체 도우미: the teacher says which periods to empty, theirs and any colleagues' (a trip together); the Mac finds whole
-        // requests that keep every rule, the fewest lessons of other teachers moved first. With a wish and AI allowed, the AI puts those requests in the order that suits it. The chosen one
+        // requests that keep every rule, on the same day first and further only when the teacher presses for it (7, then 14 days
+        // either side), the fewest lessons of other teachers moved first. With a wish and AI allowed, the AI puts those requests in the order that suits it. The chosen one
         // lands on the board as ordinary changes, to be checked and sent as usual.
         async Task Helper()
         {
@@ -477,7 +478,7 @@ public sealed partial class MessengerPage
             var help = DesktopPage("교체 도우미"); var frame = (Grid)help.Content;
             var stack = new VerticalStackLayout { Padding = new Thickness(28, 18), Spacing = 10, MaximumWidthRequest = 760 }; frame.Add(new ScrollView { Content = stack }, 0, 1);
             stack.Add(Text("교체 도우미", 22, true));
-            var intro = Text("비울 시간을 고르면 겹침·수업 불가 시간·지난 수업을 지키는 교체안을 찾습니다. 다른 선생님 수업을 가장 적게 옮기는 안부터 보여 줍니다.", 13); intro.TextColor = Muted; stack.Add(intro);
+            var intro = Text("비울 시간을 고르면 겹침·수업 불가 시간·지난 수업을 지키는 교체안을 찾습니다. 같은 날 안에서 먼저 찾고, 없으면 앞뒤 7일, 14일로 넓힐 수 있습니다.", 13); intro.TextColor = Muted; stack.Add(intro);
             var form = new VerticalStackLayout { Spacing = 8 };
             form.Add(Text("비울 날짜와 교시", 13, true));
             var date = new DatePicker { ClassId = "school-field", Format = "yyyy.MM.dd", Date = DateTime.ParseExact(first, "yyyy-MM-dd", CultureInfo.InvariantCulture), VerticalOptions = LayoutOptions.Center, AutomationId = "mac-helper-date" };
@@ -527,7 +528,9 @@ public sealed partial class MessengerPage
             stack.Add(DesktopPanel(form, 16));
             var note = Text("", 12); note.TextColor = Muted; note.AutomationId = "mac-helper-note"; stack.Add(note);
             var results = new VerticalStackLayout { Spacing = 8 }; stack.Add(results);
-            async Task Find()
+            var asked = "";
+            async Task Press(int reach) { try { await Find(reach); } catch (Exception error) when (error is InvalidOperationException or HttpRequestException or TaskCanceledException or JsonException) { note.Text = error.Message; } }
+            async Task Find(int reach = 0)
             {
                 results.Clear(); note.Text = "";
                 if (date.Date is not { } chosen) throw new InvalidOperationException("비울 날짜를 고르세요.");
@@ -542,8 +545,13 @@ public sealed partial class MessengerPage
                 var hourSet = hours.ToHashSet();
                 // Only teachers who still teach then: a period unticked since takes theirs away.
                 var also = helperEngine is null || !alsoBox.IsChecked ? [] : chosenOthers.Where(key => helperEngine.Lessons.Any(l => l.Key.Date == day && hourSet.Contains(l.Key.Period) && helperEngine.TeacherOf(l.Value) == key)).ToArray();
-                TimetablePosition[] vacated = []; var alsoNames = ""; var counted = false;
-                find.IsEnabled = false; find.Text = "찾는 중…";
+                // A wider look belongs to the question it was offered for: changed since, it starts on the same day again.
+                var question = day + "|" + string.Join(",", hours) + "|" + string.Join(",", also.Order(StringComparer.Ordinal));
+                if (question != asked) reach = 0;
+                asked = question;
+                TimetablePosition[] vacated = []; var alsoNames = ""; var counted = false; var complete = true;
+                int? wider = null; string[] widerDates = []; var narrowed = false;
+                find.IsEnabled = false; find.Text = $"찾는 중… (최대 {SwapEngine.DefaultBudgetMs / 1000}초)";
                 try
                 {
                     TimetableSuggestion[] found; Dictionary<TimetablePosition, TimetableSlot> lessons; TimetableUnavailable[] marked;
@@ -554,9 +562,11 @@ public sealed partial class MessengerPage
                         var theirs = local.Lessons.Where(l => l.Key.Date == day && hourSet.Contains(l.Key.Period) && also.Contains(local.TeacherOf(l.Value))).ToArray();
                         vacated = theirs.Select(l => l.Key).ToArray();
                         alsoNames = string.Join(", ", theirs.GroupBy(l => local.TeacherOf(l.Value)).Select(g => $"{g.First().Value.TeacherName} {string.Join(",", g.Select(l => l.Key.Period).Distinct().Order())}교시"));
-                        var result = await Task.Run(() => local.Suggest(vacate, also: also)); counted = true;
+                        var result = await Task.Run(() => local.Suggest(vacate, also: also, days: reach)); counted = true; complete = result.Complete;
                         if (result.Problem is { } problem) throw new InvalidOperationException(problem);
                         found = result.Plans; lessons = local.Lessons.ToDictionary(l => l.Key, l => l.Value); marked = local.Data.Unavailable;
+                        wider = local.WiderReach(day, reach); if (wider is { } further) widerDates = local.Reach(day, further);
+                        narrowed = local.Data.SwapWeeks < 2;
                     }
                     else
                     {
@@ -565,7 +575,24 @@ public sealed partial class MessengerPage
                         var plan = (await source.Send("api/timetable/swap-plan", new TimetableSwapPlanRequest(dates, [], null))).Deserialize(MobileJson.Default.TimetableSwapPlan)!;
                         lessons = plan.Slots.ToDictionary(s => s.Position, s => s.Lesson); marked = plan.Unavailable ?? [];
                     }
-                    if (found.Length == 0) { note.Text = what + SchoolMessenger.Desktop.Josa.Eul(what) + " 비울 교체안이 교체할 수 있는 범위 안에 없습니다. 교시를 줄이거나, 표에서 직접 옮기거나, 관련 선생님과 상의해 보세요."; return; }
+                    if (found.Length == 0)
+                    {
+                        var where = counted ? SwapEngine.ReachName(reach) + (reach == 0 ? " " : " 안의 ") : "";
+                        var said0 = what + SchoolMessenger.Desktop.Josa.Eul(what) + (complete ? $" 비우는 {where}교체안이 없습니다." : $" 비우는 {where}교체안을 {SwapEngine.DefaultBudgetMs / 1000}초 안에 찾지 못했습니다.");
+                        if (wider is not { } widerReach)
+                        {
+                            note.Text = said0 + (narrowed ? " 학교에서 정한 교체 범위 안에서는 더 넓힐 날짜가 없습니다." : "") + " 교시를 줄이거나, 표에서 직접 옮기거나, 관련 선생님과 상의해 보세요.";
+                            return;
+                        }
+                        // Nothing this near: say so and let the teacher decide to look further.
+                        var offer = new Grid { ColumnDefinitions = { new(GridLength.Star), new(GridLength.Auto) }, ColumnSpacing = 12 };
+                        var span = Text($"{BoardDay(widerDates[0])} ~ {BoardDay(widerDates[^1])} 수업과 바꾸는 방법을 찾습니다.", 12); span.TextColor = Muted;
+                        offer.Add(new VerticalStackLayout { Spacing = 4, VerticalOptions = LayoutOptions.Center, Children = { Text($"{SwapEngine.ReachName(widerReach)}로 넓혀 찾을까요?", 13, true), span } });
+                        var widen = DesktopButton(SwapEngine.ReachName(widerReach) + "에서 찾기", null, true); widen.FontSize = 13; widen.VerticalOptions = LayoutOptions.Center; widen.AutomationId = "mac-helper-widen"; offer.Add(widen, 1);
+                        widen.Clicked += async (_, _) => await Press(widerReach);
+                        results.Add(DesktopPanel(offer, 14)); note.Text = said0;
+                        return;
+                    }
                     // Ideas may reach into the weeks lessons trade across; their lessons are read a week at a time.
                     foreach (var week in found.SelectMany(f => f.Exchanges).SelectMany(e => new[] { e.First.Date, e.Second.Date }).Where(d => !dates.Contains(d))
                         .Select(d => { var t = DateTime.ParseExact(d, "yyyy-MM-dd", CultureInfo.InvariantCulture); return t.AddDays(-(((int)t.DayOfWeek + 6) % 7)); }).Distinct())
@@ -630,11 +657,12 @@ public sealed partial class MessengerPage
                             catch (Exception error) when (error is InvalidOperationException or HttpRequestException or TaskCanceledException or JsonException) { note.Text = error.Message; }
                         };
                     }
-                    if (note.Text.Length == 0) note.Text = $"{what}{SchoolMessenger.Desktop.Josa.Eul(what)} 비우는 교체안 {found.Length}개를 찾았습니다." + (said is { Length: > 0 } ? " AI가 요청에 맞게 순서를 정했습니다." : counted ? " 다른 선생님 수업을 가장 적게 옮기는 안부터 보여 줍니다." : " 같은 날 교체를 먼저 보여 줍니다.");
+                    if (note.Text.Length == 0) note.Text = $"{what}{SchoolMessenger.Desktop.Josa.Eul(what)} 비우는 {(counted ? SwapEngine.ReachName(reach) + (reach == 0 ? " " : " 안의 ") : "")}교체안 {found.Length}개를 찾았습니다." + (said is { Length: > 0 } ? " AI가 요청에 맞게 순서를 정했습니다." : !counted ? " 같은 날 교체를 먼저 보여 줍니다." : complete ? " 다른 선생님 수업을 가장 적게 옮기는 안부터 보여 줍니다."
+                        : $" 경우가 많아 {SwapEngine.DefaultBudgetMs / 1000}초 안에 다 살펴보지는 못했습니다. 찾은 것 중 다른 선생님 수업을 가장 적게 옮기는 안부터 보여 줍니다.");
                 }
                 finally { find.IsEnabled = true; find.Text = "교체안 찾기"; }
             }
-            find.Clicked += async (_, _) => { try { await Find(); } catch (Exception error) when (error is InvalidOperationException or HttpRequestException or TaskCanceledException or JsonException) { note.Text = error.Message; } };
+            find.Clicked += async (_, _) => await Press(0);
             await Navigation.PushAsync(help);
         }
 

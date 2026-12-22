@@ -241,11 +241,33 @@ internal static class MacRuntimeChecks
                 ((IButtonController)Views(board.Content).OfType<Button>().Single(b=>b.AutomationId=="mac-board-helper")).SendClicked();
                 await Wait(()=>Page.Navigation.NavigationStack.Last() is ContentPage help&&help!=board);
                 var helper=(ContentPage)Page.Navigation.NavigationStack.Last();
+                // With the whole day emptied no trade can stay on the day: the helper says so and looks 7 days either side when asked.
+                string HelperNote()=>Views(helper.Content).OfType<Label>().Single(l=>l.AutomationId=="mac-helper-note").Text??"";
+                foreach(var box in Views(helper.Content).OfType<CheckBox>().Where(c=>c.AutomationId?.StartsWith("mac-helper-period-",StringComparison.Ordinal)==true).ToArray())box.IsChecked=true;
+                ((IButtonController)Views(helper.Content).OfType<Button>().Single(b=>b.AutomationId=="mac-helper-find")).SendClicked();
+                await Wait(()=>HelperNote().Length>0);
+                if(Views(helper.Content).OfType<Button>().FirstOrDefault(b=>b.AutomationId=="mac-helper-widen") is {} widen)
+                {
+                    Check(HelperNote().Contains("같은 날 교체안이 없습니다",StringComparison.Ordinal)&&widen.Text=="앞뒤 7일에서 찾기","The Mac swap helper says when the day itself has no trade and offers 7 days either side");
+                    await Capture("mac-swap-helper-widen.png");
+                    ((IButtonController)widen).SendClicked();
+                    await Wait(()=>HelperNote().Contains("앞뒤 7일",StringComparison.Ordinal));
+                    Check(true,"The Mac swap helper looks 7 days either side when asked");
+                }
+                foreach(var box in Views(helper.Content).OfType<CheckBox>().Where(c=>c.AutomationId?.StartsWith("mac-helper-period-",StringComparison.Ordinal)==true).ToArray())box.IsChecked=false;
                 Views(helper.Content).OfType<CheckBox>().First(c=>c.AutomationId=="mac-helper-period-3").IsChecked=true;
                 ((IButtonController)Views(helper.Content).OfType<Button>().Single(b=>b.AutomationId=="mac-helper-find")).SendClicked();
                 await Wait(()=>Views(helper.Content).OfType<Label>().Any(l=>l.AutomationId=="mac-helper-note"&&!string.IsNullOrEmpty(l.Text)));
                 Check(true,"Mac swap helper finds ways to empty a period or says why there are none");
                 await Capture("mac-swap-helper.png");
+                // 이 안으로 바꾸기 closes the helper and puts the plan on the board, ready to send.
+                if(Views(helper.Content).OfType<Button>().FirstOrDefault(b=>b.AutomationId=="mac-helper-use") is {} take)
+                {
+                    ((IButtonController)take).SendClicked();
+                    await Wait(()=>Page.Navigation.NavigationStack.Last()==board&&Views(board.Content).OfType<Label>().Any(l=>l.Text?.StartsWith("교체안을 표에 반영했습니다",StringComparison.Ordinal)==true));
+                    Check(true,"Taking a plan in the Mac swap helper closes it and puts the plan on the board");
+                    await Capture("mac-swap-helper-applied.png");
+                }
                 while(Page.Navigation.NavigationStack.Count>1)await Page.Navigation.PopAsync();
             }
             await Page.MacVerifyBundles();
